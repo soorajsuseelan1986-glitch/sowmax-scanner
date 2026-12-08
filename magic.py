@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 import feeds
+import market_calendar
 from scanner import IST, _download, _r, adx, atr, ema, macd, rsi, supertrend
 
 RISK_FREE = 0.065
@@ -92,14 +93,17 @@ def next_expiry(rule, now):
     def ok(d):
         return d > today or (d == today and not cutoff_passed)
 
+    shift = market_calendar.prev_trading_day  # an expiry on a holiday moves to the trading day before
     if kind == "weekly":
         d = today + timedelta(days=(weekday - today.weekday()) % 7)
-        return d if ok(d) else d + timedelta(days=7)
+        for d in (d, d + timedelta(days=7), d + timedelta(days=14)):
+            if ok(shift(d)):
+                return shift(d)
     # monthly: last <weekday> of the month
     for m in range(0, 3):
         y, mo = today.year + (today.month - 1 + m) // 12, (today.month - 1 + m) % 12 + 1
         last = date(y + (mo // 12), mo % 12 + 1, 1) - timedelta(days=1)
-        d = last - timedelta(days=(last.weekday() - weekday) % 7)
+        d = shift(last - timedelta(days=(last.weekday() - weekday) % 7))
         if ok(d):
             return d
     return today

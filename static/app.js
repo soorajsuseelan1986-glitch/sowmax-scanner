@@ -130,7 +130,17 @@ function renderAll() {
   renderTable();
   const t = new Date(d.updated);
   $("#foot").textContent = `${d.universe_name} · ${d.results.length} stocks scanned in ${d.elapsed}s · updated ${t.toLocaleTimeString("en-IN")}` +
-    (d.failed.length ? ` · no data: ${d.failed.join(", ")}` : "") + (d.stale ? " · refreshing…" : "");
+    (d.failed.length ? ` · no data: ${d.failed.join(", ")}` : "") +
+    (d.outdated && d.outdated.length ? ` · left out, data not updating: ${d.outdated.join(", ")}` : "") +
+    (d.provisional ? " · market open: swing signals use today's unfinished candle and can change by the close" : "") +
+    (d.stale ? " · refreshing…" : "");
+  setDataNote(d.source);
+}
+
+function setDataNote(source) {
+  $("#dataNote").textContent = source === "groww"
+    ? "Live market data from Groww."
+    : "Data from Yahoo Finance and may be delayed.";
 }
 
 function spark(pts, prev, up) {
@@ -834,6 +844,7 @@ async function feedStatus() {
     b.classList.toggle("err", !g.connected);
     b.textContent = g.connected ? "Groww live" : "Groww offline";
     b.title = g.connected ? "Live data from Groww" : `Groww login failed, using Yahoo. ${g.error || ""}`;
+    setDataNote(g.connected ? "groww" : "yahoo");
   } catch {}
 }
 init();

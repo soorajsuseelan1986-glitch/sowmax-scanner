@@ -9,6 +9,7 @@ import pandas as pd
 import yfinance as yf
 
 import feeds
+import market_calendar
 from universe import INDEX_TICKERS, UNIVERSES
 
 IST = "Asia/Kolkata"
@@ -123,6 +124,8 @@ def market_status():
     close_t = now.replace(hour=15, minute=30, second=0, microsecond=0)
     if now.weekday() >= 5:
         return "closed", "Weekend"
+    if market_calendar.is_holiday(now.date()):
+        return "closed", "Market holiday"
     if now < pre_t:
         return "closed", "Market closed"
     if now < open_t:
@@ -130,6 +133,15 @@ def market_status():
     if now > close_t:
         return "closed", "Market closed"
     return "open", "Market open"
+
+
+def session_fraction():
+    """Share of today's 09:15-15:30 session that has passed (1.0 outside market hours)."""
+    if market_status()[0] != "open":
+        return 1.0
+    now = pd.Timestamp.now(tz=IST)
+    mins = (now - now.replace(hour=9, minute=15, second=0, microsecond=0)).total_seconds() / 60
+    return min(1.0, max(mins / 375, 0.05))
 
 
 def _r(x, d=2):
@@ -274,7 +286,7 @@ def scan_swing_one(sym, df):
     df["atr"] = atr(df)
     df["macd"], df["macds"], df["macdh"] = macd(c)
     df["adx"], df["pdi"], df["mdi"] = adx(df)
-    df["vavg"] = df["Volume"].rolling(20).mean()
+    df["vavg"] = df["Volume"].rolling(20).mean().shift()  # the 20 days before this candle
     df["hh20"] = df["High"].rolling(20).max().shift()
     df["ll20"] = df["Low"].rolling(20).min().shift()
 
@@ -282,7 +294,10 @@ def scan_swing_one(sym, df):
     ltp = last["Close"]
     hi52 = df["High"].iloc[-252:].max()
     lo52 = df["Low"].iloc[-252:].min()
-    vol_ratio = last["Volume"] / last["vavg"] if last["vavg"] else None
+    # today's candle is still forming during market hours: compare its volume with the same share of a normal day
+    live_day = df.index[-1].date() == pd.Timestamp.now(tz=IST).date()
+    frac = session_fraction() if live_day else 1.0
+    vol_ratio = last["Volume"] / (last["vavg"] * frac) if last["vavg"] else None
     chg_1w = (ltp / c.iloc[-6] - 1) * 100 if len(c) > 6 else None
     chg_1m = (ltp / c.iloc[-22] - 1) * 100 if len(c) > 22 else None
 
@@ -418,9 +433,15 @@ def _compute_scan(mode, universe, key):
     tickers = [s + ".NS" for s in symbols]
     t0 = time.time()
     data = _download(tickers, period, interval)
-    results, failed = [], []
+    # A symbol whose last candle is older than everyone else's has stopped updating (renamed,
+    # suspended, bad feed). Leave it out rather than show old prices as if they were current.
+    latest = max((df.index[-1].date() for df in data.values() if df is not None and len(df)), default=None)
+    results, failed, outdated = [], [], []
     for s, t in zip(symbols, tickers):
         df = data.get(t)
+        if df is not None and len(df) and df.index[-1].date() < latest:
+            outdated.append(f"{s} (last {df.index[-1].strftime('%d %b')})")
+            continue
         try:
             r = fn(s, df) if df is not None else None
         except Exception as e:  # keep the scan alive if one symbol misbehaves
@@ -435,7 +456,9 @@ def _compute_scan(mode, universe, key):
         "elapsed": round(time.time() - t0, 1), "source": data_source(),
         "market": {"status": status, "label": label},
         "indices": get_indices(),
-        "results": results, "failed": failed,
+        "results": results, "failed": failed, "outdated": outdated,
+        # swing signals use today's unfinished daily candle while the market is open
+        "provisional": mode == "swing" and status == "open",
     }
     with _lock:
         _cache[key] = {"ts": time.time(), "data": payload}

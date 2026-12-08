@@ -40,6 +40,42 @@ PUBLIC_PATHS = {"/login", "/style.css"}
 LOGIN_HTML = (Path(__file__).parent / "static" / "login.html").read_text()
 
 
+# Lock out password guessing: 5 wrong tries from one address, or 30 from anywhere, within 15 minutes
+# blocks new sign-ins (even with the right password) until the oldest failure is 15 minutes old.
+# Kept in memory, which is fine for the single server process. Signed-in browsers are not affected.
+FAIL_WINDOW, FAIL_PER_IP, FAIL_TOTAL = 15 * 60, 5, 30
+_fails = {}  # ip -> [failure times]
+_fails_lock = threading.Lock()
+
+
+def _client_ip():
+    fwd = request.headers.get("X-Forwarded-For", "") if os.environ.get("RENDER") else ""
+    return fwd.split(",")[0].strip() or request.remote_addr or "?"
+
+
+def _lockout_left(ip):
+    """Seconds until this address may try again (0 = not locked)."""
+    now = time.time()
+    with _fails_lock:
+        for k in list(_fails):
+            _fails[k] = [t for t in _fails[k] if now - t < FAIL_WINDOW]
+            if not _fails[k]:
+                del _fails[k]
+        mine = _fails.get(ip, [])
+        everyone = sorted(t for ts in _fails.values() for t in ts)
+        waits = []
+        if len(mine) >= FAIL_PER_IP:
+            waits.append(mine[-FAIL_PER_IP] + FAIL_WINDOW - now)
+        if len(everyone) >= FAIL_TOTAL:
+            waits.append(everyone[-FAIL_TOTAL] + FAIL_WINDOW - now)
+        return max(waits, default=0)
+
+
+def _note_failure(ip):
+    with _fails_lock:
+        _fails.setdefault(ip, []).append(time.time())
+
+
 def _safe_next(target):
     return target if target and target.startswith("/") and not target.startswith("//") else "/"
 
@@ -65,12 +101,17 @@ def _login_page(error="", status=200):
 def login():
     if request.method == "GET":
         return redirect("/") if session.get("user") else _login_page()
+    ip = _client_ip()
+    wait = _lockout_left(ip)
+    if wait > 0:
+        return _login_page(f"Too many failed sign-ins. Try again in {max(1, round(wait / 60))} minutes.", 429)
     user = request.form.get("username", "")
     pw = request.form.get("password", "")
     ok = (APP_USERNAME and APP_PASSWORD
           and hmac.compare_digest(user.encode(), APP_USERNAME.encode())
           and hmac.compare_digest(pw.encode(), APP_PASSWORD.encode()))
     if not ok:
+        _note_failure(ip)
         time.sleep(1)  # slow down password guessing
         return _login_page("Wrong user ID or password.", 401)
     session.clear()

@@ -48,6 +48,7 @@ The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml
 | `PYTHON_VERSION` | auto | `3.11.9` (set in `render.yaml`) |
 | `GROWW_API_KEY` | optional | Groww TOTP token |
 | `GROWW_TOTP_SECRET` | optional | Groww TOTP secret |
+| `HOLIDAYS` | optional | Extra NSE holidays, `YYYY-MM-DD` comma-separated (see Market holidays) |
 
 Never put these values in the code: the GitHub repo is public. After changing them, click **Save, rebuild, and deploy**.
 
@@ -55,6 +56,15 @@ Never put these values in the code: the GitHub repo is public. After changing th
 - Every page and API call needs a sign-in. Without `APP_USERNAME` / `APP_PASSWORD`, nobody can sign in.
 - A sign-in lasts 7 days per browser. **Sign out** is the arrow button in the top bar.
 - One shared login. Broker data is licensed for your personal use, so don't give the login to others.
+- **Lockout:** 5 wrong passwords from one address (or 30 from anywhere) within 15 minutes block new sign-ins for
+  up to 15 minutes, even with the right password. Browsers already signed in keep working. Restarting the server clears it.
+
+## Market holidays
+NSE trading holidays are in [`market_calendar.py`](market_calendar.py) (from NSE circular NSE/FAOP/71777 for 2026).
+On a holiday the top bar shows **Market holiday**, and without Groww, a Magic Indicator expiry that falls on a holiday
+moves to the trading day before. **Each December, add next year's dates** when NSE publishes them; until then the
+server log warns "no NSE holidays listed". You can also add dates without a code change by setting the
+`HOLIDAYS` environment variable on Render, e.g. `HOLIDAYS=2027-01-26,2027-03-22`.
 
 ---
 
@@ -111,6 +121,8 @@ Stop = Supertrend/ATR. Target = 2× risk (2R).
 Setups: 20-day breakout (with volume), 20-day breakdown, pullback to EMA 20 in an uptrend,
 MACD cross, golden/death cross, near 52-week high/low, RSI oversold bounce, NR7 squeeze, up/down trend.
 Stop = 10-day swing low/high (limited to 1–3× ATR). Target = 2R.
+While the market is open, today's daily candle is still forming: volume is compared with the same share of a normal
+day's volume (20-day average, excluding today), and the footer notes that swing signals can change by the close.
 
 **Signal:** score ≥ +4 → Strong Buy, ≥ +2 → Buy, ≤ −2 → Sell, ≤ −4 → Strong Sell.
 
@@ -155,6 +167,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
 | `universe.py` | Stock lists and index tickers |
+| `market_calendar.py` | NSE trading holidays |
 | `static/` | Frontend (`index.html`, `app.js`, `style.css`, `login.html`) |
 | `render.yaml` | Render deployment settings |
 
@@ -176,4 +189,5 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `/api/feed` error "Non-base32 digit found" or "isn't a valid TOTP secret" | The wrong value is in `GROWW_TOTP_SECRET`. It must be the short secret, not the `eyJ…` token. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Chart is empty, or shows a red "Chart error" | Hard-refresh (Cmd + Shift + R). If it persists, open `/api/debug/chart/<SYMBOL>?tf=5m`: `bad_values` should be 0 and `sorted` true. |
+| A stock is listed under "left out, data not updating" | Its latest candle is older than the other stocks', so it was left out rather than shown with old prices. Usually a renamed or suspended symbol: update `universe.py`. |
 | A stock is listed under "no data" | Its symbol in `universe.py` may be outdated (e.g. after a rename). `ICICIPRULI` isn't in Groww's list. |
