@@ -104,6 +104,7 @@ const FEED_TXT = { groww: "Groww" };
 
 async function load(force = false, quiet = false) {
   if (state.mode === "magic") return loadMagic();
+  if (state.mode === "chart") return loadChartTab(force);
   clearTimeout(staleTimer);
   if (!quiet) stalePolls = 0;
   const btn = $("#refresh");
@@ -392,7 +393,9 @@ function showChartError(e) {
 window.addEventListener("error", (ev) => { if ($("#chart") && $("#chart").children.length) showChartError(ev.error || ev.message); });
 window.addEventListener("unhandledrejection", (ev) => { if ($("#chart") && $("#chart").children.length) showChartError(ev.reason); });
 
-function buildChart(el, d, x) {
+// opts (Chart tab): { ohlc: legend element, smc: true/false } -- the drawer uses the defaults
+function buildChart(el, d, x, opts = {}) {
+  const ohlcEl = opts.ohlc || $("#ohlc");
   const L = LightweightCharts;
   const css = getComputedStyle(document.documentElement);
   const v = (n) => css.getPropertyValue(n).trim();
@@ -409,7 +412,7 @@ function buildChart(el, d, x) {
     crosshair: { mode: L.CrosshairMode.Normal },
     localization: { timeFormatter: (t) => fmtTime(t, intraday), priceFormatter: (p) => p.toFixed(2) },
   });
-  state.chart = chart;
+  if (!opts.ohlc) state.chart = chart;
 
   const plan = prefs.ind.plan && x && x.sl != null ? x : null;
   const cs = chart.addSeries(L.CandlestickSeries, {
@@ -445,7 +448,7 @@ function buildChart(el, d, x) {
       ? { time: m.time, position: "belowBar", color: UP, shape: "arrowUp", text: "BUY" }
       : { time: m.time, position: "aboveBar", color: DN, shape: "arrowDown", text: "SELL" }));
   }
-  if (prefs.ind[smcKey()] && d.smc) marks.push(...drawSmc(chart, cs, d, UP, DN));
+  if ((opts.smc ?? prefs.ind[smcKey()]) && d.smc) marks.push(...drawSmc(chart, cs, d, UP, DN));
   if (marks.length) L.createSeriesMarkers(cs, marks.sort((a, b) => a.time - b.time));
   if (prefs.ind.lvl) {
     Object.entries(d.levels).forEach(([k, p]) => p != null && cs.createPriceLine({ price: p, color: "#94a3b8", lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: k }));
@@ -484,13 +487,14 @@ function buildChart(el, d, x) {
     const c = d.candles[i], prev = d.candles[i - 1];
     const ch = prev ? (c.close / prev.close - 1) * 100 : 0;
     const k = ch >= 0 ? "up" : "down";
-    $("#ohlc").innerHTML = `
+    ohlcEl.innerHTML = `
       <div class="r1"><span>${d.symbol}</span><span class="tfb">${TF_LABEL[d.tf]}</span><span class="muted" style="font-size:11.5px">NSE · IST</span><span class="when">${fmtTime(c.time, intraday)}</span></div>
       <div class="r2"><span>O<b class="${k}">${fmt(c.open)}</b></span><span>H<b class="${k}">${fmt(c.high)}</b></span><span>L<b class="${k}">${fmt(c.low)}</b></span><span>C<b class="${k}">${fmt(c.close)}</b></span><span><b class="${k}">${ch >= 0 ? "+" : ""}${ch.toFixed(2)}%</b></span><span>Vol<b>${fmtVol(volAt.get(c.time) || 0)}</b></span></div>
       <div class="r3">${overAt.map(([nm, cc, m]) => `<span style="--c:${cc}">${nm} ${m.has(c.time) ? fmt(m.get(c.time)) : "—"}</span>`).join("")}${oscAt.size ? `<span style="--c:#a78bfa">${prefs.osc.toUpperCase()} ${oscAt.has(c.time) ? oscAt.get(c.time).toFixed(prefs.osc === "rsi" ? 1 : 2) : "—"}</span>` : ""}</div>`;
   };
   paint(null);
   chart.subscribeCrosshairMove((p) => paint(p && p.time != null ? p.time : null));
+  return chart;
 }
 
 // SMC layer: order blocks / FVGs as shaded boxes, BOS / CHoCH lines, liquidity and equilibrium levels.
@@ -746,12 +750,162 @@ function buildMagicChart(d) {
   chart.subscribeCrosshairMove((q) => paint(q && q.time != null ? q.time : null));
 }
 
+// ---------- Chart tab ----------
+// Ask which chart, show it here; the SMC button opens it in its own full-screen window with the SMC engine on.
+const ct = { sym: null, tf: "15m", smc: false, chart: null, data: null, full: false };
+const CT_QUICK = ["NIFTY", "BANKNIFTY", "SENSEX"];
+const ctRecent = () => { try { return JSON.parse(localStorage.getItem("ctRecent")) || []; } catch { return []; } };
+const ctUrl = (o = {}) => {
+  const q = new URLSearchParams({ mode: "chart", symbol: ct.sym, tf: ct.tf, ...(ct.smc || o.smc ? { smc: 1 } : {}), ...(o.full || ct.full ? { full: 1 } : {}) });
+  return `/?${q}`;
+};
+
+function ctRenderAsk() {
+  const recent = ctRecent().filter((s) => !CT_QUICK.includes(s));
+  $("#ctQuick").innerHTML = [...CT_QUICK, ...recent].map((s) => `<button class="chip" data-s="${s}">${s}</button>`).join("");
+}
+
+async function ctLoadSymbols() {
+  if ($("#ctList").options.length) return;
+  try {
+    const list = await (await fetch("/api/symbols")).json();
+    $("#ctList").innerHTML = list.map((x) => `<option value="${x.s}">${x.n}${x.index ? " · Index" : ""}</option>`).join("");
+  } catch {}
+}
+
+function ctShowAsk(show) {
+  $("#ctAsk").hidden = !show;
+  $("#ctCard").hidden = show || !ct.sym;
+  if (show) { ctRenderAsk(); ctLoadSymbols(); setTimeout(() => $("#ctQ").focus(), 50); }
+}
+
+async function ctOpen(q) {
+  q = (q || "").trim();
+  if (!q) return;
+  ct.sym = q.toUpperCase();
+  $("#ctErr").hidden = true;
+  const ok = await ctDraw(true);
+  if (!ok) return;
+  try { localStorage.setItem("ctRecent", JSON.stringify([ct.sym, ...ctRecent().filter((s) => s !== ct.sym)].slice(0, 6))); } catch {}
+  ctShowAsk(false);
+}
+
+async function ctDraw(fresh = false, keepView = false) {
+  if (!ct.sym) return false;
+  const el = $("#ctChart");
+  $("#ctCard").hidden = false;
+  $("#ctSym").textContent = ct.sym;
+  $$("#ctTf button").forEach((b) => b.classList.toggle("on", b.dataset.tf === ct.tf));
+  $("#ctSmc").classList.toggle("on", ct.smc);
+  $("#ctLegend").hidden = !ct.smc;
+  $("#ctInd").innerHTML = IND.filter((i) => i.k !== "smc" && !(i.k === "vwap" && ["1d", "1wk", "1h"].includes(ct.tf)))
+    .map((i) => `<button class="ind ${prefs.ind[i.k] ? "on" : ""}" data-ind="${i.k}" style="--c:${i.c}"><i></i>${i.t}</button>`).join("");
+  const view = keepView && ct.chart ? ct.chart.timeScale().getVisibleLogicalRange() : null;
+  if (fresh || !ct.data || ct.data.tf !== ct.tf) {
+    if (!view) el.innerHTML = `<div class="loading"><div class="spinner"></div><span>Loading ${ct.sym} · ${TF_LABEL[ct.tf]}…</span></div>`;
+    try {
+      const r = await fetch(`/api/chart/${encodeURIComponent(ct.sym)}?tf=${ct.tf}`);
+      if (r.status === 404) throw new Error(`No chart found for "${ct.sym}". Check the symbol (e.g. NIFTY, BANKNIFTY, SENSEX, RELIANCE).`);
+      if (!r.ok) throw new Error(`Chart failed (HTTP ${r.status}). Try again.`);
+      ct.data = await r.json();
+    } catch (e) {
+      if (ct.full || !$("#ctAsk").hidden || !ct.data) {
+        $("#ctErr").textContent = e.message; $("#ctErr").hidden = false;
+        if (!ct.full) { ct.sym = ct.data ? ct.data.symbol : null; ctShowAsk(true); }
+        else el.innerHTML = `<div class="empty">${e.message}</div>`;
+      }
+      return false;
+    }
+  }
+  ct.sym = ct.data.symbol;
+  $("#ctSym").textContent = ct.sym;
+  if (state.mode === "chart") history.replaceState(null, "", ctUrl());
+  const tr = ct.data.smc && ct.data.smc.trend;
+  $("#ctTrend").hidden = !ct.smc || !tr;
+  if (tr) { $("#ctTrend").textContent = tr > 0 ? "Bullish structure" : "Bearish structure"; $("#ctTrend").className = `ct-trend ${tr > 0 ? "up" : "down"}`; }
+  if (ct.chart) { ct.chart.remove(); ct.chart = null; }
+  el.innerHTML = "";
+  try {
+    ct.chart = buildChart(el, ct.data, null, { ohlc: $("#ctOhlc"), smc: ct.smc });
+    if (view) ct.chart.timeScale().setVisibleLogicalRange(view);
+  } catch (e) {
+    el.innerHTML = `<div class="chart-err">Chart error: ${e.message || e}</div>`;
+  }
+  return true;
+}
+
+function ctOpenWindow(smc) {
+  const url = ctUrl({ smc, full: true });
+  const w = window.open(url, "_blank", `popup,left=0,top=0,width=${screen.availWidth},height=${screen.availHeight}`);
+  if (!w) location.href = url;  // pop-ups blocked: open it here instead
+}
+
+function ctToggleFullscreen() {
+  if (ct.full) {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(() => {});
+  } else {
+    $("#ctCard").classList.toggle("fs");
+  }
+}
+
+function bindChartTab() {
+  $("#ctForm").addEventListener("submit", (e) => { e.preventDefault(); ctOpen($("#ctQ").value); });
+  $("#ctQ").addEventListener("change", (e) => { if ($$(`#ctList option[value="${CSS.escape(e.target.value.toUpperCase())}"]`).length) ctOpen(e.target.value); });
+  $("#ctQuick").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) ctOpen(b.dataset.s); });
+  $("#ctTf").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; ct.tf = b.dataset.tf; ctDraw(); });
+  $("#ctInd").addEventListener("click", (e) => {
+    const b = e.target.closest(".ind"); if (!b) return;
+    prefs.ind[b.dataset.ind] = !prefs.ind[b.dataset.ind]; savePrefs(); ctDraw(false, true);
+  });
+  // In the page: SMC opens a new full-screen window. In that window: SMC switches the layer on/off.
+  $("#ctSmc").addEventListener("click", () => {
+    if (ct.full) { ct.smc = !ct.smc; ctDraw(false, true); } else ctOpenWindow(true);
+  });
+  $("#ctNew").addEventListener("click", () => ctOpenWindow(ct.smc));
+  $("#ctChange").addEventListener("click", () => {
+    if (ct.full) { const q = prompt("Which chart? (e.g. NIFTY, BANKNIFTY, SENSEX, RELIANCE)", ct.sym); if (q) ctOpen(q); }
+    else { $("#ctQ").value = ""; ctShowAsk(true); }
+  });
+  $("#ctFs").addEventListener("click", ctToggleFullscreen);
+  document.addEventListener("fullscreenchange", () => $("#ctCard").classList.toggle("fs", !!document.fullscreenElement || (!ct.full && $("#ctCard").classList.contains("fs"))));
+  document.addEventListener("keydown", (e) => {
+    if (state.mode !== "chart" || document.activeElement.tagName === "INPUT") return;
+    if (e.key === "f" || e.key === "F") ctToggleFullscreen();
+    if (e.key === "Escape" && !ct.full) $("#ctCard").classList.remove("fs");
+  });
+}
+
+function ctInit(p) {
+  ct.sym = p.get("symbol") ? p.get("symbol").toUpperCase() : null;
+  if (p.get("tf") && TF_LABEL[p.get("tf")]) ct.tf = p.get("tf");
+  ct.smc = p.get("smc") === "1";
+  ct.full = p.get("full") === "1";
+  if (ct.full) {
+    document.body.classList.add("fullchart", "ctfull");
+    $("#auto").checked = true;  // the chart window keeps itself fresh
+    document.title = `${ct.sym || "Chart"}${ct.smc ? " · SMC" : ""} · Sowmax`;
+    // Browsers only allow true full screen after a click or key press in the window
+    const go = () => document.documentElement.requestFullscreen && !document.fullscreenElement && document.documentElement.requestFullscreen().catch(() => {});
+    document.addEventListener("pointerdown", go, { once: true });
+    document.addEventListener("keydown", go, { once: true });
+  }
+}
+
+// force: fetch fresh candles (Scan now, auto-refresh) and keep the user's zoom; otherwise just show what we have
+function loadChartTab(force) {
+  if (!ct.sym) { ctShowAsk(true); return; }
+  $("#ctAsk").hidden = true;
+  if (!ct.data) return ctDraw(true);
+  return ctDraw(!!force, true);
+}
+
 // ---------- misc ----------
 function setAuto() {
   clearInterval(state.timer);
-  const sec = { swing: 900, smc: 120 }[state.mode] || 60;
+  const sec = { swing: 900, smc: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
   $("#autoLbl").textContent = `Auto ${sec < 120 ? sec + "s" : sec / 60 + "m"}`;
-  if ($("#auto").checked) state.timer = setInterval(() => load(), sec * 1000);
+  if ($("#auto").checked) state.timer = setInterval(() => (state.mode === "chart" ? loadChartTab(true) : load()), sec * 1000);
 }
 
 function moveIndicator() {
@@ -775,12 +929,13 @@ function applyTheme(t) {
 function setMode(mode) {
   state.mode = mode;
   $$(".mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === mode));
-  const isMagic = mode === "magic";
+  const isMagic = mode === "magic", isChart = mode === "chart", noScan = isMagic || isChart;
   $("#magic").hidden = !isMagic;
-  $("#stats").hidden = isMagic;
-  $(".board").hidden = isMagic;
-  $("#universeWrap").hidden = isMagic;
-  if (isMagic) $("#picksWrap").hidden = true;
+  $("#chartTab").hidden = !isChart;
+  $("#stats").hidden = noScan;
+  $(".board").hidden = noScan;
+  $("#universeWrap").hidden = noScan;
+  if (noScan) $("#picksWrap").hidden = true;
   moveIndicator();
 }
 
@@ -864,7 +1019,8 @@ async function init() {
   try { t = localStorage.getItem("theme"); } catch {}
   document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const p = new URLSearchParams(location.search);
-  setMode(["swing", "magic", "smc"].includes(p.get("mode")) ? p.get("mode") : "intraday");
+  setMode(["swing", "magic", "smc", "chart"].includes(p.get("mode")) ? p.get("mode") : "intraday");
+  if (state.mode === "chart") ctInit(p);
   if (p.get("index")) mg.sel = p.get("index").toUpperCase();
   if (p.get("view") === "index") {
     mg.view = "index";
@@ -885,6 +1041,7 @@ async function init() {
     $("#universe").value = state.universe;
   } catch {}
   bind();
+  bindChartTab();
   setAuto();
   load();
   feedStatus();

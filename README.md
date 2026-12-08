@@ -2,7 +2,7 @@
 
 A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
 **SMC (Smart Money Concepts)** setups, plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX
-option trades. Tabs: **Intraday · Swing · SMC · Magic Indicator**.
+option trades. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator**.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
 - **Code:** https://github.com/soorajsuseelan1986-glitch/sowmax-scanner
@@ -150,6 +150,21 @@ Stop = just beyond the nearest order block (or last swing), within 0.5–3 ATR. 
 equal highs/lows (EQH/EQL) and the 50% equilibrium line. It's on by default in the SMC tab and off in the others.
 Cache: 2 minutes (10 minutes for Nifty 500). A Nifty 500 SMC scan downloads 60 days of 15-min candles per stock.
 
+## Chart tab (any index or stock)
+1. Open the **Chart** tab. It asks **"Which chart?"**: type `NIFTY`, `BANKNIFTY`, `SENSEX`, `NIFTYIT`, `INDIAVIX` or any
+   Nifty 500 stock (suggestions appear as you type; `BANK NIFTY`, `NIFTY 50` and `VIX` also work). Quick buttons show
+   the three indices and your last 6 charts.
+2. The chart opens in the tab: timeframes 1m to 1W, the usual indicator buttons, full screen (**F**).
+3. Click **SMC**: the SMC engine runs on that chart and it opens in **its own window, sized to the screen**, with
+   order blocks, fair value gaps, BOS/CHoCH, equal highs/lows and the 50% level drawn, plus a legend and the current
+   structure (bullish/bearish). Browsers only allow true full screen after you click or press a key, so the first
+   click in that window switches it to full screen (or use the full-screen button / **F**). In that window, **SMC**
+   switches the drawings on and off, and the search button opens another chart.
+- The window refreshes itself every minute (5 minutes on 1D/1W) and keeps your zoom.
+- If pop-ups are blocked, the SMC chart opens in the same tab instead.
+- Direct links: `/?mode=chart&symbol=NIFTY&tf=15m`; SMC window: `/?mode=chart&symbol=NIFTY&tf=15m&smc=1&full=1`.
+- Index names and their data tickers are in `CHART_INDICES` in `universe.py`.
+
 ## Magic Indicator (index options)
 Open the **Magic Indicator** tab, then click NIFTY, BANK NIFTY or SENSEX.
 
@@ -180,6 +195,8 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - Chart diagnostics: `/api/debug/chart/TITAN?tf=5m`. Shows candle count, order, duplicates, empty values and raw
   Groww sample rows (no keys). Use it when a chart looks wrong.
 - SMC tab: `/?mode=smc`
+- Chart tab: `/?mode=chart&symbol=NIFTY&tf=15m` (add `&smc=1&full=1` for the full-window SMC chart)
+- Symbols the Chart tab knows: `/api/symbols`
 - Magic Indicator: `/?mode=magic&index=NIFTY`
 - Magic chart full-screen in its own tab: `/?mode=magic&index=NIFTY&full=1`
 

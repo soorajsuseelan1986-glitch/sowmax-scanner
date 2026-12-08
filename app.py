@@ -137,6 +137,14 @@ def index():
     return send_from_directory("static", "index.html")
 
 
+@app.get("/api/symbols")
+def symbols():
+    """Everything the Chart tab can open: indices first, then Nifty 500 stocks with company names."""
+    from universe import CHART_INDICES, NAMES
+    idx = [{"s": k, "n": name, "index": True} for k, (_, name) in CHART_INDICES.items()]
+    return jsonify(idx + [{"s": s, "n": n} for s, n in sorted(NAMES.items())])
+
+
 @app.get("/api/universes")
 def universes():
     return jsonify({k: v["name"] for k, v in UNIVERSES.items()})

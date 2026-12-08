@@ -527,8 +527,10 @@ _chart_lock = threading.Lock()
 
 def chart_data(symbol, tf="1d"):
     """Chart payload, cached briefly (30 s intraday, 5 min daily/weekly) so reopening a chart is instant."""
+    from universe import chart_ticker
     if tf not in TIMEFRAMES:
         tf = "1d"
+    symbol = chart_ticker(symbol)[0]
     key, ttl = (symbol, tf), (30 if TIMEFRAMES[tf][3] else 300)
     with _chart_lock:
         hit = _chart_cache.get(key)
@@ -544,8 +546,9 @@ def chart_data(symbol, tf="1d"):
 
 
 def _chart_data(symbol, tf):
+    from universe import chart_ticker
     interval, period, label, intraday = TIMEFRAMES[tf]
-    t = symbol + ".NS"
+    symbol, t = chart_ticker(symbol)
     df = _download([t], period, interval).get(t)
     if df is None or df.empty:
         return None
