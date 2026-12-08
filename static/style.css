@@ -467,3 +467,81 @@ body.fullchart .mg-chart { height: 100%; }
 body.fullchart .mg-loading { position: fixed; inset: 0; z-index: 101; border-radius: 0; }
 
 .chart-err { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 5; padding: 8px 12px; border-radius: 10px; font-size: 12.5px; color: var(--down); background: var(--down-bg); border: 1px solid var(--down-line); }
+
+/* ======================================================================
+   Motion: "flowing" look. Background aurora drifts, brand gradients flow,
+   sections glide in, cards lift. Only transform / opacity / background-position
+   are animated (cheap for the GPU). Everything stops for prefers-reduced-motion.
+   ====================================================================== */
+.glow { will-change: transform; opacity: calc(.24 * var(--glow-op)); }
+.g1 { animation: drift1 26s ease-in-out infinite alternate; }
+.g2 { animation: drift2 32s ease-in-out infinite alternate; }
+.g3 { width: 380px; height: 380px; top: -120px; left: 45%; background: #ff7ab6; opacity: calc(.14 * var(--glow-op)); animation: drift3 38s ease-in-out infinite alternate; }
+@keyframes drift1 { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(38vw, -12vh) scale(1.25); } 100% { transform: translate(12vw, 22vh) scale(.9); } }
+@keyframes drift2 { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-42vw, -30vh) scale(1.2); } 100% { transform: translate(-18vw, -8vh) scale(1.05); } }
+@keyframes drift3 { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-30vw, 30vh) scale(1.3); } 100% { transform: translate(20vw, 12vh) scale(.95); } }
+
+/* flowing brand gradients */
+.grad, .brand-t em { background-image: linear-gradient(110deg, var(--brand-1), var(--brand-2), #ff7ab6, var(--brand-1)); background-size: 300% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: flow 9s linear infinite; }
+.logo, .btn.primary, .mode-ind { background-image: linear-gradient(120deg, var(--brand-1), var(--brand-2), var(--brand-1)); background-size: 220% 100%; animation: flow 8s ease-in-out infinite alternate; }
+@keyframes flow { to { background-position: 300% 0; } }
+
+/* a thin flowing light under the top bar */
+.topbar { position: sticky; }
+.topbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--brand-1), var(--brand-2), #ff7ab6, transparent); background-size: 50% 100%; background-repeat: no-repeat;
+  opacity: .7; animation: sweep 7s ease-in-out infinite; }
+@keyframes sweep { 0% { background-position: -60% 0; } 100% { background-position: 160% 0; } }
+
+/* flowing market line behind the heading */
+.hero { position: relative; }
+.hero-wave { position: absolute; z-index: -1; left: -4%; right: -4%; bottom: -34px; height: 150px; pointer-events: none; opacity: .55; overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+.hero-wave svg { width: 200%; height: 100%; display: block; animation: wave 22s linear infinite; }
+.hero-wave .w2 { animation-duration: 34s; animation-direction: reverse; position: absolute; inset: 0; opacity: .6; }
+.hero-wave path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.hero-wave .area { stroke: none; }
+@keyframes wave { to { transform: translateX(-50%); } }
+
+/* sections glide in on load */
+.hero > div:not(.hero-wave):not(.indices), .indices, .controls, .stats, .picks-wrap, .board, .magic, footer { animation: rise .7s cubic-bezier(.2, .7, .2, 1) backwards; }
+.indices { animation-delay: .08s; } .controls { animation-delay: .14s; } .stats { animation-delay: .2s; }
+.picks-wrap { animation-delay: .26s; } .board, .magic { animation-delay: .32s; } footer { animation-delay: .4s; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+/* cards stagger in only during the first seconds (body.intro), not on every data refresh */
+.intro .stat, .intro .idx, .intro .pick, .intro .mg-card { animation: rise .6s cubic-bezier(.2, .7, .2, 1) backwards; }
+.intro .stat:nth-child(2), .intro .idx:nth-child(2), .intro .pick:nth-child(3) { animation-delay: .05s; }
+.intro .stat:nth-child(3), .intro .idx:nth-child(3), .intro .pick:nth-child(4) { animation-delay: .1s; }
+.intro .stat:nth-child(4), .intro .idx:nth-child(4), .intro .pick:nth-child(5) { animation-delay: .15s; }
+.intro .stat:nth-child(5) { animation-delay: .2s; } .intro .stat:nth-child(6) { animation-delay: .25s; }
+
+/* cards lift and catch a soft brand glow */
+.stat, .idx, .card, .board { transition: transform .25s cubic-bezier(.2, .7, .2, 1), box-shadow .25s, border-color .25s; }
+.stat:hover, .idx:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--brand-1) 35%, var(--line));
+  box-shadow: var(--shadow), 0 18px 40px -18px color-mix(in srgb, var(--brand-1) 55%, transparent); }
+.pick:hover, .mg-card:hover { box-shadow: var(--shadow-lg), 0 0 0 1px color-mix(in srgb, var(--brand-2) 30%, transparent); }
+.board:hover { box-shadow: var(--shadow), 0 26px 60px -30px color-mix(in srgb, var(--brand-1) 45%, transparent); }
+
+/* a light sheen glides across cards on hover */
+.stat::after, .idx::after, .pick::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .14) 50%, transparent 65%); background-size: 250% 100%;
+  background-position: 130% 0; opacity: 0; transition: opacity .2s; }
+.stat:hover::after, .idx:hover::after, .pick:hover::after { opacity: 1; animation: sheen 1.1s ease forwards; }
+@keyframes sheen { to { background-position: -30% 0; } }
+
+/* the quote card breathes a little */
+.quote { position: relative; overflow: hidden; border-left: 0; padding-left: 19px; }
+.quote::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: linear-gradient(180deg, var(--brand-1), var(--brand-2), #ff7ab6, var(--brand-1)); background-size: 100% 300%; animation: flowv 6s linear infinite; }
+@keyframes flowv { to { background-position: 0 300%; } }
+
+/* table rows: a soft flowing highlight */
+tbody tr:hover { background: linear-gradient(90deg, color-mix(in srgb, var(--brand-1) 7%, transparent), color-mix(in srgb, var(--brand-2) 6%, transparent)); }
+
+body.fullchart .hero-wave, body.fullchart .topbar::after { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .hero-wave { display: none; }
+}

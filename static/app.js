@@ -877,7 +877,8 @@ async function init() {
   }
   if (document.fonts) document.fonts.ready.then(moveIndicator);
   tickClock(); setInterval(tickClock, 1000);
-  showQuotes($("#quote"), 20000);  // a new quote every 20 s; click for the next one
+  showQuotes($("#quote"), 20000);
+  setTimeout(() => document.body.classList.remove("intro"), 2500);  // card entrance animations: first load only  // a new quote every 20 s; click for the next one
   try {
     const u = await (await fetch("/api/universes")).json();
     $("#universe").innerHTML = Object.entries(u).map(([k, n]) => `<option value="${k}">${n}</option>`).join("");

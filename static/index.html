@@ -11,8 +11,8 @@
   <link rel="stylesheet" href="style.css">
   <script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
 </head>
-<body>
-  <div class="glow g1"></div><div class="glow g2"></div>
+<body class="intro">
+  <div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div>
 
   <header class="topbar">
     <div class="topbar-in">
@@ -39,6 +39,19 @@
 
   <main>
     <section class="hero">
+      <div class="hero-wave" aria-hidden="true">
+        <svg viewBox="0 0 1600 150" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="wl" x1="0" x2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset=".5" stop-color="#00c2a0"/><stop offset="1" stop-color="#7c5cff"/></linearGradient>
+            <linearGradient id="wa" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c5cff" stop-opacity=".18"/><stop offset="1" stop-color="#7c5cff" stop-opacity="0"/></linearGradient>
+          </defs>
+          <path class="area" fill="url(#wa)" d="M0 96 C80 70 140 112 220 88 S360 40 440 62 S580 118 660 84 S780 30 860 52 S1000 104 1080 78 S1200 28 1280 46 S1420 110 1500 84 S1560 70 1600 96 V150 H0 Z"/>
+          <path stroke="url(#wl)" d="M0 96 C80 70 140 112 220 88 S360 40 440 62 S580 118 660 84 S780 30 860 52 S1000 104 1080 78 S1200 28 1280 46 S1420 110 1500 84 S1560 70 1600 96"/>
+        </svg>
+        <svg class="w2" viewBox="0 0 1600 150" preserveAspectRatio="none">
+          <path stroke="#ff7ab6" stroke-opacity=".55" d="M0 110 C100 92 160 124 260 104 S420 72 520 90 S680 128 780 106 S920 70 1020 86 S1180 124 1280 102 S1440 76 1600 110"/>
+        </svg>
+      </div>
       <div>
         <p class="eyebrow">NSE · Technical screener</p>
         <h1>Find today's best <span class="grad">setups</span></h1>
