@@ -212,6 +212,24 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - Chart cache: 30 s for intraday timeframes, 5 min for 1D/1W (`chart_data` in `scanner.py`).
   Charts never wait for a running scan.
 
+## Look and theme
+**Midnight Gold.** Dark mode (the default on dark-mode devices): deep navy with a gold → amber brand gradient and a
+soft-blue third accent. Light mode: warm ivory with darker gold, orange and green, checked for contrast. The sun/moon
+button in the top bar switches between them, and the choice is remembered per browser.
+
+- **Colours** are CSS variables at the top of [`static/style.css`](static/style.css): `:root` is light mode and
+  `:root[data-theme="dark"]` is dark mode. `--brand-1`, `--brand-2` and `--brand-3` drive the gradients, glows and
+  wave; `--on-brand` is the dark text used on gold buttons and tabs (white on gold is hard to read); `--up` / `--down`
+  are gains and losses. The browser-tab icon and the logo have their colours written into `index.html` and
+  `login.html`, so change those too if you change the brand colours.
+- **Motion** (the "Motion" block at the end of `style.css`): drifting background glows, flowing gradients on the
+  heading, logo, Scan now button and active tab, a market-line wave behind the heading, a light sweep under the top
+  bar, sections gliding in on load (cards only on the first load, not on every refresh), and hover lift and sheen on
+  cards. Only cheap properties (transform, opacity, background position) are animated.
+- Motion is switched off for anyone whose device is set to **reduce motion**, and hidden in full-screen chart views.
+- Chart indicator lines (EMA, Bollinger, RSI) keep their own colours; they're set in `static/app.js`
+  (`OVERLAY_STYLE`, `IND`).
+
 ## Quotes
 The home page shows a trading quote under the heading. It changes every 20 seconds, and clicking it shows the next
 one. The sign-in page shows one random quote. Edit the list in [`static/quotes.js`](static/quotes.js): each entry is
