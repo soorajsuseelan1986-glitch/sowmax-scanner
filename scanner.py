@@ -390,6 +390,7 @@ _cache = {}
 _lock = threading.Lock()
 CACHE_TTL = {"intraday": 60, "swing": 900}
 MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600}  # older than this -> make the user wait for fresh data
+BIG_UNIVERSE, BIG_TTL_FACTOR = 150, 5  # e.g. Nifty 500: refresh 5x less often so it doesn't hog the server
 _refreshing = set()
 CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", scan_swing_one)}
 
@@ -400,7 +401,8 @@ def run_scan(mode, universe="nifty50", force=False):
         hit = _cache.get(key)
         if hit and not force:
             age = time.time() - hit["ts"]
-            if age < CACHE_TTL[mode]:
+            big = len(UNIVERSES[universe]["symbols"]) > BIG_UNIVERSE
+            if age < CACHE_TTL[mode] * (BIG_TTL_FACTOR if big else 1):
                 return hit["data"]
             if age < MAX_STALE[mode]:  # answer instantly with the last result, refresh in the background
                 if key not in _refreshing:

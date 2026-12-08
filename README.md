@@ -1,6 +1,6 @@
 # Sowmax Scanner
 
-A web app that scans Nifty 50, Nifty Next 50 or Nifty 100 stocks for **intraday** and **swing** setups,
+A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday** and **swing** setups,
 plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX option trades.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
@@ -78,6 +78,7 @@ The app uses **Groww** when it's connected and falls back to **Yahoo Finance** i
 | Daily login | **Automatic** (TOTP) | None |
 | Option premiums | **Live** | Modelled (Black-Scholes) |
 | Nifty 50 scan | ~7 s | ~10 s |
+| Nifty 500 scan | ~1 min (estimate) | ~80 s |
 | Notes | History from 2020 | Delayed; may block cloud servers |
 
 ### Setting up Groww
@@ -166,15 +167,18 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
-| `universe.py` | Stock lists and index tickers |
+| `universe.py` | Loads the stock lists from `data/`; index tickers |
+| `data/*.csv` | NSE's official Nifty 50 / Next 50 / 500 member files |
 | `market_calendar.py` | NSE trading holidays |
 | `static/` | Frontend (`index.html`, `app.js`, `style.css`, `login.html`) |
 | `render.yaml` | Render deployment settings |
 
 ## Customise
-- Stock lists: `universe.py`
+- Stock lists: the NSE files in `data/`. NSE changes index members every March and September: download the
+  fresh files (links at the top of `universe.py`) and replace them. REIT units are skipped automatically.
 - Rules and thresholds: `scanner.py` (`scan_intraday_one`, `scan_swing_one`)
-- Scan cache: intraday 60 s, swing 15 min (`CACHE_TTL` in `scanner.py`). **Scan now** skips the cache.
+- Scan cache: intraday 60 s, swing 15 min (`CACHE_TTL` in `scanner.py`); lists over 150 stocks (Nifty 500) are
+  refreshed 5× less often (5 min / 75 min) so they don't hog the server. **Scan now** skips the cache.
   After that, a page refresh shows the last result instantly and updates it in the background; the footer
   says "refreshing…" until the new result appears (up to 20 min old for intraday and 6 h for swing; `MAX_STALE`).
 - Chart cache: 30 s for intraday timeframes, 5 min for 1D/1W (`chart_data` in `scanner.py`).
@@ -189,5 +193,5 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `/api/feed` error "Non-base32 digit found" or "isn't a valid TOTP secret" | The wrong value is in `GROWW_TOTP_SECRET`. It must be the short secret, not the `eyJ…` token. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Chart is empty, or shows a red "Chart error" | Hard-refresh (Cmd + Shift + R). If it persists, open `/api/debug/chart/<SYMBOL>?tf=5m`: `bad_values` should be 0 and `sorted` true. |
-| A stock is listed under "left out, data not updating" | Its latest candle is older than the other stocks', so it was left out rather than shown with old prices. Usually a renamed or suspended symbol: update `universe.py`. |
-| A stock is listed under "no data" | Its symbol in `universe.py` may be outdated (e.g. after a rename). `ICICIPRULI` isn't in Groww's list. |
+| A stock is listed under "left out, data not updating" | Its latest candle is older than the other stocks', so it was left out rather than shown with old prices. Usually a renamed or suspended symbol: replace the files in `data/` with NSE's latest. |
+| A stock is listed under "no data" | Its symbol may be outdated (e.g. after a rename): replace the files in `data/` with NSE's latest. |
