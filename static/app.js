@@ -314,7 +314,7 @@ const IND = [
   { k: "sig", t: "Signals", c: "#ff8a3d" },
   { k: "lvl", t: "Levels", c: "#94a3b8" },
   { k: "plan", t: "SL / Target", c: "#ff6b6f" },
-  { k: "smc", t: "SMC", c: "#7c5cff" },
+  { k: "smc", t: "SMC", c: "#60a5fa" },
 ];
 // SMC drawings are on by default in the SMC tab and off elsewhere; each has its own setting.
 const smcKey = () => (state.mode === "smc" ? "smc" : "smcx");
@@ -498,7 +498,7 @@ function buildChart(el, d, x) {
 function drawSmc(chart, cs, d, UP, DN) {
   const L = LightweightCharts, s = d.smc, noScale = { autoscaleInfoProvider: () => null };
   const rgba = (hex, a) => { const n = parseInt(hex.replace("#", ""), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
-  const hex = (c) => (c.startsWith("#") ? c : "#7c5cff");
+  const hex = (c) => (c.startsWith("#") ? c : "#f5b942");
   const times = d.candles.map((c) => c.time);
   s.zones.forEach((z) => {
     const base = hex(z.dir > 0 ? UP : DN), a = z.kind === "OB" ? 0.2 : 0.1;
@@ -522,7 +522,7 @@ function drawSmc(chart, cs, d, UP, DN) {
     marks.push({ time: e.to, position: e.dir > 0 ? "aboveBar" : "belowBar", color: col, shape: "circle", size: 0.4, text: e.kind });
   });
   s.liquidity.forEach((q) => cs.createPriceLine({ price: q.price, color: "#f5a524", lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: q.label }));
-  if (s.range && s.range.eq != null) cs.createPriceLine({ price: s.range.eq, color: "#7c5cff", lineWidth: 1, lineStyle: 1, axisLabelVisible: false, title: "EQ (50%)" });
+  if (s.range && s.range.eq != null) cs.createPriceLine({ price: s.range.eq, color: "#60a5fa", lineWidth: 1, lineStyle: 1, axisLabelVisible: false, title: "EQ (50%)" });
   return marks;
 }
 
