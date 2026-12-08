@@ -189,6 +189,15 @@ def chart(symbol):
     return jsonify(data)
 
 
+@app.get("/api/smc/<path:symbol>")
+def smc_chart(symbol):
+    """SMC engine output for one chart: signal, checks, key levels and a trade plan."""
+    r = scanner.smc_report(symbol, request.args.get("tf", "15m"))
+    if not r:
+        abort(404)
+    return jsonify(r)
+
+
 @app.get("/api/magic")
 def magic_summary():
     from scanner import get_indices, market_status

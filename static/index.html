@@ -146,7 +146,7 @@
     <section class="ct" id="chartTab" hidden>
       <div class="ct-ask" id="ctAsk">
         <h2>Which chart?</h2>
-        <p class="muted">Type an index or a stock, e.g. <b>NIFTY</b>, <b>BANKNIFTY</b>, <b>SENSEX</b> or <b>RELIANCE</b>.</p>
+        <p class="muted">Type an index or a stock, e.g. <b>NIFTY</b>, <b>BANKNIFTY</b>, <b>SENSEX</b> or <b>RELIANCE</b>. It opens in a new tab.</p>
         <form class="ct-form" id="ctForm" autocomplete="off">
           <div class="search ct-search">
             <svg viewBox="0 0 24 24" width="16" height="16"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
@@ -166,26 +166,25 @@
             <button data-tf="1m">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button><button data-tf="30m">30m</button><button data-tf="1h">1H</button><span class="tb-sep"></span><button data-tf="1d">1D</button><button data-tf="1wk">1W</button>
           </div>
           <div class="ct-btns">
-            <button class="btn smc-btn" id="ctSmc" title="Run the SMC engine on this chart (opens a full-screen window)">
+            <button class="btn smc-btn" id="ctSmc" title="Run the SMC engine on this chart (S)">
               <svg viewBox="0 0 24 24" width="15" height="15"><path d="M3 6h7v5H3zM14 13h7v5h-7z" fill="currentColor" opacity=".5"/><path d="M3 18l5-6 4 3 5-8 4 3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>SMC</span>
+              <span>Run SMC</span>
             </button>
             <button class="tb-btn" id="ctChange" title="Open another chart" aria-label="Open another chart">
               <svg viewBox="0 0 24 24" width="16" height="16"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-            </button>
-            <button class="tb-btn" id="ctNew" title="Open in a new window" aria-label="Open in a new window">
-              <svg viewBox="0 0 24 24" width="16" height="16"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <button class="tb-btn" id="ctFs" title="Full screen (F)" aria-label="Full screen">
               <svg class="fs-in" viewBox="0 0 24 24" width="16" height="16"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
               <svg class="fs-out" viewBox="0 0 24 24" width="16" height="16"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
             </button>
           </div>
-          <div class="ind-group" id="ctInd"></div>
         </div>
-        <div class="chart-area">
-          <div class="ohlc" id="ctOhlc"></div>
-          <div class="chart ct-chart" id="ctChart"></div>
+        <div class="ct-body">
+          <div class="chart-area">
+            <div class="ohlc" id="ctOhlc"></div>
+            <div class="chart ct-chart" id="ctChart"></div>
+          </div>
+          <aside class="ct-panel" id="ctPanel" hidden></aside>
         </div>
         <div class="ct-legend" id="ctLegend" hidden>
           <span><i class="sw-ob up"></i>Bullish order block</span><span><i class="sw-ob down"></i>Bearish order block</span>

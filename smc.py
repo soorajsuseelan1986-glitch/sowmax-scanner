@@ -125,9 +125,9 @@ def analyse(df, n=SWING):
             "swing_highs": known_sh, "swing_lows": known_sl, "atr": a[-1]}
 
 
-def daily_bias(df):
-    """Higher-timeframe structure: resample intraday candles to days and read the trend."""
-    d = df.resample("1D").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+def daily_bias(df, rule="1D"):
+    """Higher-timeframe structure: resample the candles (to days by default) and read the trend."""
+    d = df.resample(rule).agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
     if len(d) < 12:
         return 0
     return analyse(d, n=2)["trend"]
@@ -137,10 +137,17 @@ def _ago(i, last):
     return f"{last - i} bars ago" if last - i else "this bar"
 
 
-def scan_smc_one(sym, df):
-    """SMC scan on 15-minute candles, same result shape as the other scans."""
+# chart timeframe -> (label, higher timeframe used for the bias check)
+HTF = {"1m": ("1 min", "1D", "Daily"), "5m": ("5 min", "1D", "Daily"), "15m": ("15m", "1D", "Daily"),
+       "30m": ("30 min", "1D", "Daily"), "1h": ("1 hour", "1D", "Daily"),
+       "1d": ("Daily", "W-FRI", "Weekly"), "1wk": ("Weekly", "ME", "Monthly")}
+
+
+def scan_smc_one(sym, df, tf="15m"):
+    """SMC scan (15-minute candles in the SMC tab; any timeframe for the Chart tab), same result shape as the other scans."""
     if df is None or len(df) < 120:
         return None
+    tf_label, htf_rule, htf_name = HTF.get(tf, HTF["15m"])
     s = analyse(df)
     c = df["Close"].values
     last = len(df) - 1
@@ -172,7 +179,7 @@ def scan_smc_one(sym, df):
     ev = s["events"][-1] if s["events"] else None
     fresh = ev and last - ev["i"] <= RECENT
     sweep = s["sweeps"][-1] if s["sweeps"] else None
-    htf = daily_bias(df)
+    htf = daily_bias(df, htf_rule)
     pdp = s["pd"]
 
     checks = []
@@ -181,8 +188,8 @@ def scan_smc_one(sym, df):
         checks.append({"label": label, "v": v, "detail": detail})
 
     word = {1: "Bullish", -1: "Bearish", 0: "Unclear"}
-    chk("Structure (15m)", s["trend"], f"{word[s['trend']]} · last {ev['kind']} {'↑' if ev['dir'] == 1 else '↓'} @ {ev['level']:.2f}, {_ago(ev['i'], last)}" if ev else "No break yet")
-    chk("Daily structure", htf, f"{word[htf]} on daily candles")
+    chk(f"Structure ({tf_label})", s["trend"], f"{word[s['trend']]} · last {ev['kind']} {'↑' if ev['dir'] == 1 else '↓'} @ {ev['level']:.2f}, {_ago(ev['i'], last)}" if ev else "No break yet")
+    chk(f"{htf_name} structure", htf, f"{word[htf]} on {htf_name.lower()} candles")
     chk("Fresh break", ev["dir"] if fresh else 0,
         f"{ev['kind']} {'↑' if ev['dir'] == 1 else '↓'} {_ago(ev['i'], last)}" if fresh else f"None in the last {RECENT} bars")
     chk("Premium / Discount", 1 if pdp < 0.4 else -1 if pdp > 0.6 else 0,
@@ -244,7 +251,35 @@ def scan_smc_one(sym, df):
         "tags": tags, "checks": checks,
         "entry": _r(ltp) if sl else None, "sl": _r(sl), "target": _r(tgt),
         "trend": word[s["trend"]],
+        "htf_name": htf_name,
+        # for the Chart tab's SMC panel: where things are relative to price
+        "levels": _key_levels(s, ltp), "range": {"low": _r(s["range"][0]), "high": _r(s["range"][1])},
+        "side": "Long" if score > 0 else "Short" if score < 0 else None,
     }
+
+
+def _key_levels(s, ltp, keep=8):
+    """Live order blocks, open FVGs, equal highs/lows and the 50% level, nearest to price first."""
+    out = []
+    for ob in s["obs"]:
+        if ob["end"] is None:
+            out.append({"kind": f"{'Bullish' if ob['dir'] == 1 else 'Bearish'} OB", "dir": ob["dir"], "top": ob["top"], "bottom": ob["bottom"]})
+    for g in s["fvgs"]:
+        if g["end"] is None:
+            out.append({"kind": f"{'Bullish' if g['dir'] == 1 else 'Bearish'} FVG", "dir": g["dir"], "top": g["top"], "bottom": g["bottom"]})
+    if s["eqh"]:
+        p = max(x for _, x in s["eqh"]); out.append({"kind": "Equal highs (buy-side liquidity)", "dir": -1, "top": p, "bottom": p})
+    if s["eql"]:
+        p = min(x for _, x in s["eql"]); out.append({"kind": "Equal lows (sell-side liquidity)", "dir": 1, "top": p, "bottom": p})
+    lo, hi = s["range"]
+    out.append({"kind": "Equilibrium (50% of range)", "dir": 0, "top": (lo + hi) / 2, "bottom": (lo + hi) / 2})
+
+    def dist(z):
+        return 0.0 if z["bottom"] <= ltp <= z["top"] else min(abs(ltp - z["top"]), abs(ltp - z["bottom"])) / ltp * 100
+    out.sort(key=dist)
+    return [{"kind": z["kind"], "dir": z["dir"], "top": _r(z["top"]), "bottom": _r(z["bottom"]),
+             "where": "at price" if dist(z) == 0 else ("above" if z["bottom"] > ltp else "below"),
+             "dist": _r(dist(z))} for z in out[:keep]]
 
 
 def chart_overlay(df, ts, keep=4):

@@ -154,15 +154,20 @@ Cache: 2 minutes (10 minutes for Nifty 500). A Nifty 500 SMC scan downloads 60 d
 1. Open the **Chart** tab. It asks **"Which chart?"**: type `NIFTY`, `BANKNIFTY`, `SENSEX`, `NIFTYIT`, `INDIAVIX` or any
    Nifty 500 stock (suggestions appear as you type; `BANK NIFTY`, `NIFTY 50` and `VIX` also work). Quick buttons show
    the three indices and your last 6 charts.
-2. The chart opens in the tab: timeframes 1m to 1W, the usual indicator buttons, full screen (**F**).
-3. Click **SMC**: the SMC engine runs on that chart and it opens in **its own window, sized to the screen**, with
-   order blocks, fair value gaps, BOS/CHoCH, equal highs/lows and the 50% level drawn, plus a legend and the current
-   structure (bullish/bearish). Browsers only allow true full screen after you click or press a key, so the first
-   click in that window switches it to full screen (or use the full-screen button / **F**). In that window, **SMC**
-   switches the drawings on and off, and the search button opens another chart.
-- The window refreshes itself every minute (5 minutes on 1D/1W) and keeps your zoom.
-- If pop-ups are blocked, the SMC chart opens in the same tab instead.
-- Direct links: `/?mode=chart&symbol=NIFTY&tf=15m`; SMC window: `/?mode=chart&symbol=NIFTY&tf=15m&smc=1&full=1`.
+2. The chart opens in a **new browser tab**, filling it: **clean candles only, no indicators**. Timeframes 1m to 1W,
+   full screen with the button or **F**, the search button opens another chart in the same tab.
+3. Click **Run SMC** (or press **S**): the SMC engine runs on that chart and timeframe and shows its output:
+   - **on the chart:** order blocks, fair value gaps, BOS/CHoCH, equal highs/lows, the 50% level, and the stop-loss
+     and target lines, with a legend underneath;
+   - **in a panel beside the chart:** the signal and score, the trend on this timeframe and the higher one
+     (daily for intraday charts, weekly for 1D, monthly for 1W), where price sits in its range, a trade plan
+     (entry, stop beyond the nearest order block or swing, 2R target), all 7 checks with details, the key levels
+     nearest to price, and the setups found.
+   Click again to switch SMC off and get the clean chart back.
+- The chart tab refreshes itself every minute (5 minutes on 1D/1W), re-runs SMC if it's on, and keeps your zoom.
+- If pop-ups are blocked, the chart opens in the same tab instead.
+- Direct link: `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` to open with SMC on).
+  SMC output as data: `/api/smc/NIFTY?tf=15m`.
 - Index names and their data tickers are in `CHART_INDICES` in `universe.py`.
 
 ## Magic Indicator (index options)
@@ -195,7 +200,8 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - Chart diagnostics: `/api/debug/chart/TITAN?tf=5m`. Shows candle count, order, duplicates, empty values and raw
   Groww sample rows (no keys). Use it when a chart looks wrong.
 - SMC tab: `/?mode=smc`
-- Chart tab: `/?mode=chart&symbol=NIFTY&tf=15m` (add `&smc=1&full=1` for the full-window SMC chart)
+- Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
+- SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
 - Symbols the Chart tab knows: `/api/symbols`
 - Magic Indicator: `/?mode=magic&index=NIFTY`
 - Magic chart full-screen in its own tab: `/?mode=magic&index=NIFTY&full=1`

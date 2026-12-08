@@ -545,11 +545,42 @@ def chart_data(symbol, tf="1d"):
     return data
 
 
-def _chart_data(symbol, tf):
+_df_cache = {}  # (symbol, tf) -> (time, candles) so the SMC report reuses the chart's download
+
+
+def _chart_frame(symbol, tf, max_age=30):
     from universe import chart_ticker
-    interval, period, label, intraday = TIMEFRAMES[tf]
+    interval, period, _, _ = TIMEFRAMES[tf]
     symbol, t = chart_ticker(symbol)
+    hit = _df_cache.get((symbol, tf))
+    if hit and time.time() - hit[0] < max_age:
+        return symbol, hit[1]
     df = _download([t], period, interval).get(t)
+    if df is not None and not df.empty:
+        if len(_df_cache) > 100:
+            _df_cache.clear()
+        _df_cache[(symbol, tf)] = (time.time(), df)
+    return symbol, df
+
+
+def smc_report(symbol, tf="15m"):
+    """Run the SMC engine on one chart (Chart tab's SMC button)."""
+    import smc
+    if tf not in TIMEFRAMES:
+        tf = "15m"
+    symbol, df = _chart_frame(symbol, tf)
+    if df is None or df.empty:
+        return None
+    r = smc.scan_smc_one(symbol, df, tf)
+    if r:
+        r.update(tf=tf, tf_label=TIMEFRAMES[tf][2], bars=len(df),
+                 updated=datetime.now().astimezone().isoformat(timespec="seconds"))
+    return r
+
+
+def _chart_data(symbol, tf):
+    interval, period, label, intraday = TIMEFRAMES[tf]
+    symbol, df = _chart_frame(symbol, tf, max_age=5)
     if df is None or df.empty:
         return None
     ts = [int(i.timestamp()) + 19800 for i in df.index]  # shift so the chart axis shows IST wall-clock time

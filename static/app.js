@@ -393,9 +393,11 @@ function showChartError(e) {
 window.addEventListener("error", (ev) => { if ($("#chart") && $("#chart").children.length) showChartError(ev.error || ev.message); });
 window.addEventListener("unhandledrejection", (ev) => { if ($("#chart") && $("#chart").children.length) showChartError(ev.reason); });
 
-// opts (Chart tab): { ohlc: legend element, smc: true/false } -- the drawer uses the defaults
+// opts (Chart tab): { ohlc: legend element, smc: true/false, clean: true } -- the drawer uses the defaults
 function buildChart(el, d, x, opts = {}) {
   const ohlcEl = opts.ohlc || $("#ohlc");
+  // opts.clean: no indicators at all (Chart tab); only the SMC layer and its SL/target when SMC is on
+  const IN = opts.clean ? { plan: true } : prefs.ind, OSC = opts.clean ? "off" : prefs.osc;
   const L = LightweightCharts;
   const css = getComputedStyle(document.documentElement);
   const v = (n) => css.getPropertyValue(n).trim();
@@ -414,7 +416,7 @@ function buildChart(el, d, x, opts = {}) {
   });
   if (!opts.ohlc) state.chart = chart;
 
-  const plan = prefs.ind.plan && x && x.sl != null ? x : null;
+  const plan = IN.plan && x && x.sl != null ? x : null;
   const cs = chart.addSeries(L.CandlestickSeries, {
     upColor: UP, downColor: DN, borderVisible: false, wickUpColor: UP, wickDownColor: DN,
     autoscaleInfoProvider: (orig) => {
@@ -436,21 +438,21 @@ function buildChart(el, d, x, opts = {}) {
 
   const legendSeries = [];
   Object.entries(d.overlays).forEach(([name, pts]) => {
-    const st = OVERLAY_STYLE[name]; if (!st || !prefs.ind[st.ind]) return;
+    const st = OVERLAY_STYLE[name]; if (!st || !IN[st.ind]) return;
     const s = chart.addSeries(L.LineSeries, { color: col(st.color), lineWidth: st.width || 1.5, lineStyle: st.style || 0, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
     s.setData(name === "Supertrend" ? pts.map((p) => ({ time: p.time, value: p.value, color: p.up ? UP : DN })) : pts);
     if (name !== "Supertrend" && !name.startsWith("BB")) legendSeries.push([name, s, col(st.color)]);
   });
 
   const marks = [];
-  if (prefs.ind.sig && d.markers.length) {
+  if (IN.sig && d.markers.length) {
     marks.push(...d.markers.map((m) => m.side === "buy"
       ? { time: m.time, position: "belowBar", color: UP, shape: "arrowUp", text: "BUY" }
       : { time: m.time, position: "aboveBar", color: DN, shape: "arrowDown", text: "SELL" }));
   }
-  if ((opts.smc ?? prefs.ind[smcKey()]) && d.smc) marks.push(...drawSmc(chart, cs, d, UP, DN));
+  if ((opts.smc ?? IN[smcKey()]) && d.smc) marks.push(...drawSmc(chart, cs, d, UP, DN));
   if (marks.length) L.createSeriesMarkers(cs, marks.sort((a, b) => a.time - b.time));
-  if (prefs.ind.lvl) {
+  if (IN.lvl) {
     Object.entries(d.levels).forEach(([k, p]) => p != null && cs.createPriceLine({ price: p, color: "#94a3b8", lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: k }));
   }
   if (plan) {
@@ -460,11 +462,11 @@ function buildChart(el, d, x, opts = {}) {
 
   // lower pane
   let oscSeries = null;
-  if (prefs.osc === "rsi") {
+  if (OSC === "rsi") {
     oscSeries = chart.addSeries(L.LineSeries, { color: "#a78bfa", lineWidth: 1.5, lastValueVisible: true, priceLineVisible: false, crosshairMarkerVisible: false }, 1);
     oscSeries.setData(d.osc.rsi);
     [[70, DN], [50, v("--muted")], [30, UP]].forEach(([p, c]) => oscSeries.createPriceLine({ price: p, color: c, lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
-  } else if (prefs.osc === "macd") {
+  } else if (OSC === "macd") {
     const h = chart.addSeries(L.HistogramSeries, { lastValueVisible: false, priceLineVisible: false }, 1);
     h.setData(d.osc.macd_hist.map((p) => ({ ...p, color: p.value >= 0 ? v("--up-line") : v("--down-line") })));
     oscSeries = chart.addSeries(L.LineSeries, { color: "#22b8f0", lineWidth: 1.5, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false }, 1);
@@ -480,7 +482,7 @@ function buildChart(el, d, x, opts = {}) {
   // OHLC legend that follows the crosshair
   const idx = new Map(d.candles.map((c, i) => [c.time, i]));
   const volAt = new Map(d.volume.map((b) => [b.time, b.value]));
-  const oscAt = new Map((prefs.osc === "rsi" ? d.osc.rsi : prefs.osc === "macd" ? d.osc.macd : []).map((p) => [p.time, p.value]));
+  const oscAt = new Map((OSC === "rsi" ? d.osc.rsi : OSC === "macd" ? d.osc.macd : []).map((p) => [p.time, p.value]));
   const overAt = legendSeries.map(([name, , c]) => [name, c, new Map(d.overlays[name].map((p) => [p.time, p.value]))]);
   const paint = (t) => {
     const i = idx.has(t) ? idx.get(t) : n - 1;
@@ -490,7 +492,7 @@ function buildChart(el, d, x, opts = {}) {
     ohlcEl.innerHTML = `
       <div class="r1"><span>${d.symbol}</span><span class="tfb">${TF_LABEL[d.tf]}</span><span class="muted" style="font-size:11.5px">NSE · IST</span><span class="when">${fmtTime(c.time, intraday)}</span></div>
       <div class="r2"><span>O<b class="${k}">${fmt(c.open)}</b></span><span>H<b class="${k}">${fmt(c.high)}</b></span><span>L<b class="${k}">${fmt(c.low)}</b></span><span>C<b class="${k}">${fmt(c.close)}</b></span><span><b class="${k}">${ch >= 0 ? "+" : ""}${ch.toFixed(2)}%</b></span><span>Vol<b>${fmtVol(volAt.get(c.time) || 0)}</b></span></div>
-      <div class="r3">${overAt.map(([nm, cc, m]) => `<span style="--c:${cc}">${nm} ${m.has(c.time) ? fmt(m.get(c.time)) : "—"}</span>`).join("")}${oscAt.size ? `<span style="--c:#a78bfa">${prefs.osc.toUpperCase()} ${oscAt.has(c.time) ? oscAt.get(c.time).toFixed(prefs.osc === "rsi" ? 1 : 2) : "—"}</span>` : ""}</div>`;
+      <div class="r3">${overAt.map(([nm, cc, m]) => `<span style="--c:${cc}">${nm} ${m.has(c.time) ? fmt(m.get(c.time)) : "—"}</span>`).join("")}${oscAt.size ? `<span style="--c:#a78bfa">${OSC.toUpperCase()} ${oscAt.has(c.time) ? oscAt.get(c.time).toFixed(OSC === "rsi" ? 1 : 2) : "—"}</span>` : ""}</div>`;
   };
   paint(null);
   chart.subscribeCrosshairMove((p) => paint(p && p.time != null ? p.time : null));
@@ -751,14 +753,12 @@ function buildMagicChart(d) {
 }
 
 // ---------- Chart tab ----------
-// Ask which chart, show it here; the SMC button opens it in its own full-screen window with the SMC engine on.
-const ct = { sym: null, tf: "15m", smc: false, chart: null, data: null, full: false };
+// The tab asks "Which chart?" and opens the chart in a NEW TAB (?mode=chart&symbol=..&full=1).
+// That chart is clean (candles only). Its SMC button runs the SMC engine: drawings on the chart plus a results panel.
+const ct = { sym: null, tf: "15m", smc: false, chart: null, data: null, report: null, full: false };
 const CT_QUICK = ["NIFTY", "BANKNIFTY", "SENSEX"];
 const ctRecent = () => { try { return JSON.parse(localStorage.getItem("ctRecent")) || []; } catch { return []; } };
-const ctUrl = (o = {}) => {
-  const q = new URLSearchParams({ mode: "chart", symbol: ct.sym, tf: ct.tf, ...(ct.smc || o.smc ? { smc: 1 } : {}), ...(o.full || ct.full ? { full: 1 } : {}) });
-  return `/?${q}`;
-};
+const ctUrl = (sym = ct.sym) => `/?${new URLSearchParams({ mode: "chart", symbol: sym, tf: ct.tf, ...(ct.smc ? { smc: 1 } : {}), full: 1 })}`;
 
 function ctRenderAsk() {
   const recent = ctRecent().filter((s) => !CT_QUICK.includes(s));
@@ -773,60 +773,77 @@ async function ctLoadSymbols() {
   } catch {}
 }
 
-function ctShowAsk(show) {
-  $("#ctAsk").hidden = !show;
-  $("#ctCard").hidden = show || !ct.sym;
-  if (show) { ctRenderAsk(); ctLoadSymbols(); setTimeout(() => $("#ctQ").focus(), 50); }
+function ctShowAsk() {
+  $("#ctAsk").hidden = false;
+  $("#ctCard").hidden = true;
+  ctRenderAsk(); ctLoadSymbols();
+  setTimeout(() => $("#ctQ").focus(), 50);
 }
 
-async function ctOpen(q) {
-  q = (q || "").trim();
-  if (!q) return;
-  ct.sym = q.toUpperCase();
-  $("#ctErr").hidden = true;
-  const ok = await ctDraw(true);
-  if (!ok) return;
-  try { localStorage.setItem("ctRecent", JSON.stringify([ct.sym, ...ctRecent().filter((s) => s !== ct.sym)].slice(0, 6))); } catch {}
-  ctShowAsk(false);
+// From the tab: open the chart in a new browser tab. Inside a chart tab: switch this tab to the new symbol.
+function ctOpen(q) {
+  const sym = (q || "").trim().toUpperCase();
+  if (!sym) return;
+  try { localStorage.setItem("ctRecent", JSON.stringify([sym, ...ctRecent().filter((s) => s !== sym)].slice(0, 6))); } catch {}
+  if (ct.full) { ct.sym = sym; ct.data = ct.report = null; ctDraw(true); return; }
+  const w = window.open(`/?${new URLSearchParams({ mode: "chart", symbol: sym, tf: ct.tf, full: 1 })}`, "_blank");
+  if (!w) location.href = `/?${new URLSearchParams({ mode: "chart", symbol: sym, tf: ct.tf, full: 1 })}`;  // pop-ups blocked
+  $("#ctQ").value = ""; ctRenderAsk();
+}
+
+async function ctFetchReport() {
+  const r = await fetch(`/api/smc/${encodeURIComponent(ct.sym)}?tf=${ct.tf}`);
+  if (!r.ok) throw new Error(r.status === 404 ? "Not enough candles on this timeframe for the SMC engine." : `SMC failed (HTTP ${r.status})`);
+  return r.json();
 }
 
 async function ctDraw(fresh = false, keepView = false) {
   if (!ct.sym) return false;
   const el = $("#ctChart");
+  $("#ctAsk").hidden = true;
   $("#ctCard").hidden = false;
   $("#ctSym").textContent = ct.sym;
+  document.title = `${ct.sym}${ct.smc ? " · SMC" : ""} · Sowmax`;
   $$("#ctTf button").forEach((b) => b.classList.toggle("on", b.dataset.tf === ct.tf));
   $("#ctSmc").classList.toggle("on", ct.smc);
-  $("#ctLegend").hidden = !ct.smc;
-  $("#ctInd").innerHTML = IND.filter((i) => i.k !== "smc" && !(i.k === "vwap" && ["1d", "1wk", "1h"].includes(ct.tf)))
-    .map((i) => `<button class="ind ${prefs.ind[i.k] ? "on" : ""}" data-ind="${i.k}" style="--c:${i.c}"><i></i>${i.t}</button>`).join("");
+  $("#ctSmc span").textContent = ct.smc ? "SMC on" : "Run SMC";
   const view = keepView && ct.chart ? ct.chart.timeScale().getVisibleLogicalRange() : null;
   if (fresh || !ct.data || ct.data.tf !== ct.tf) {
     if (!view) el.innerHTML = `<div class="loading"><div class="spinner"></div><span>Loading ${ct.sym} · ${TF_LABEL[ct.tf]}…</span></div>`;
     try {
       const r = await fetch(`/api/chart/${encodeURIComponent(ct.sym)}?tf=${ct.tf}`);
-      if (r.status === 404) throw new Error(`No chart found for "${ct.sym}". Check the symbol (e.g. NIFTY, BANKNIFTY, SENSEX, RELIANCE).`);
+      if (r.status === 404) throw new Error(`No chart found for "${ct.sym}". Check the symbol (e.g. NIFTY, BANKNIFTY, SENSEX, RELIANCE) with the search button.`);
       if (!r.ok) throw new Error(`Chart failed (HTTP ${r.status}). Try again.`);
       ct.data = await r.json();
     } catch (e) {
-      if (ct.full || !$("#ctAsk").hidden || !ct.data) {
-        $("#ctErr").textContent = e.message; $("#ctErr").hidden = false;
-        if (!ct.full) { ct.sym = ct.data ? ct.data.symbol : null; ctShowAsk(true); }
-        else el.innerHTML = `<div class="empty">${e.message}</div>`;
-      }
+      el.innerHTML = `<div class="empty">${e.message}</div>`;
+      $("#ctPanel").hidden = true;
       return false;
     }
   }
   ct.sym = ct.data.symbol;
   $("#ctSym").textContent = ct.sym;
-  if (state.mode === "chart") history.replaceState(null, "", ctUrl());
-  const tr = ct.data.smc && ct.data.smc.trend;
-  $("#ctTrend").hidden = !ct.smc || !tr;
-  if (tr) { $("#ctTrend").textContent = tr > 0 ? "Bullish structure" : "Bearish structure"; $("#ctTrend").className = `ct-trend ${tr > 0 ? "up" : "down"}`; }
+  history.replaceState(null, "", ctUrl());
+
+  // SMC engine output (only when SMC is on)
+  ct.report = null;
+  if (ct.smc) {
+    $("#ctPanel").hidden = false;
+    if (!view) $("#ctPanel").innerHTML = `<div class="ct-p-load"><div class="spinner"></div><span>Running SMC engine…</span></div>`;
+    try { ct.report = await ctFetchReport(); renderSmcPanel(ct.report); }
+    catch (e) { $("#ctPanel").innerHTML = `<p class="ct-err">${e.message}</p>`; }
+  } else {
+    $("#ctPanel").hidden = true;
+  }
+  const tr = ct.report ? ct.report.bias : null;
+  $("#ctTrend").hidden = !tr;
+  if (tr) { $("#ctTrend").textContent = `${tr} structure`; $("#ctTrend").className = `ct-trend ${biasCls(tr)}`; }
+  $("#ctLegend").hidden = !ct.smc;
+
   if (ct.chart) { ct.chart.remove(); ct.chart = null; }
   el.innerHTML = "";
   try {
-    ct.chart = buildChart(el, ct.data, null, { ohlc: $("#ctOhlc"), smc: ct.smc });
+    ct.chart = buildChart(el, ct.data, ct.report, { ohlc: $("#ctOhlc"), smc: ct.smc, clean: true });
     if (view) ct.chart.timeScale().setVisibleLogicalRange(view);
   } catch (e) {
     el.innerHTML = `<div class="chart-err">Chart error: ${e.message || e}</div>`;
@@ -834,45 +851,56 @@ async function ctDraw(fresh = false, keepView = false) {
   return true;
 }
 
-function ctOpenWindow(smc) {
-  const url = ctUrl({ smc, full: true });
-  const w = window.open(url, "_blank", `popup,left=0,top=0,width=${screen.availWidth},height=${screen.availHeight}`);
-  if (!w) location.href = url;  // pop-ups blocked: open it here instead
+function renderSmcPanel(r) {
+  const sideCls = r.side === "Long" ? "up" : r.side === "Short" ? "down" : "muted";
+  const risk = r.sl != null ? Math.abs(r.entry - r.sl) : 0;
+  const lean = r.signal === "Neutral" && r.side ? ` <span class="muted">(only leaning ${r.side.toLowerCase()})</span>` : "";
+  const where = (l) => (l.where === "at price" || l.dist < 0.01 ? "at price" : `${l.dist.toFixed(2)}% ${l.where}`);
+  $("#ctPanel").innerHTML = `
+    <div class="ct-p-head">
+      <div class="k">SMC engine · ${r.tf_label} · ${r.bars} candles</div>
+      <div class="ct-p-sig"><span class="pill ${sigCls[r.signal]}">${r.signal}</span><span class="muted">Score ${r.score > 0 ? "+" : ""}${r.score} / ${r.max_score}</span></div>
+      <div class="ct-p-bias"><span>${r.tf_label} <b class="${biasCls(r.bias)}">${r.bias}</b></span><span>${r.htf_name} <b class="${biasCls(r.htf)}">${r.htf}</b></span>
+        <span>Range <b class="${r.pd < 40 ? "up" : r.pd > 60 ? "down" : ""}">${r.pd}%</b> <small class="muted">${r.pd < 50 ? "discount" : "premium"}</small></span></div>
+    </div>
+    <h4>Trade plan</h4>
+    ${r.side ? `<div class="ct-p-plan">
+        <div><small>${r.side} entry</small><b>${fmt(r.entry)}</b></div>
+        <div><small>Stop loss</small><b class="down">${fmt(r.sl)}</b></div>
+        <div><small>Target (2R)</small><b class="up">${fmt(r.target)}</b></div>
+      </div>
+      <p class="note">Risk ₹${fmt(risk)} (${(risk / r.entry * 100).toFixed(2)}%) per share${lean}. Stop is just beyond the nearest order block or last swing.</p>`
+      : `<p class="note">No clear direction: no trade plan.</p>`}
+    <h4>Checks</h4>
+    <ul class="checks">${r.checks.map((c) => `<li><span class="ic ${c.v > 0 ? "u" : c.v < 0 ? "d" : "z"}">${c.v > 0 ? "▲" : c.v < 0 ? "▼" : "–"}</span><span class="l">${c.label}</span>
+      <span class="vv ${c.v > 0 ? "up" : c.v < 0 ? "down" : "muted"}">${c.v > 0 ? "Bullish" : c.v < 0 ? "Bearish" : "Neutral"}</span><span class="dt">${c.detail}</span></li>`).join("")}</ul>
+    <h4>Key levels <span class="muted">· nearest first</span></h4>
+    <table class="ct-p-lv">${r.levels.map((l) => `<tr><td><i class="dotk ${l.dir > 0 ? "up" : l.dir < 0 ? "down" : ""}"></i>${l.kind}</td>
+      <td class="n">${l.top === l.bottom ? fmt(l.top) : `${fmt(l.bottom)} – ${fmt(l.top)}`}</td><td class="n muted">${where(l)}</td></tr>`).join("")}</table>
+    ${r.tags.length ? `<h4>Setups</h4><div class="tags">${r.tags.map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("")}</div>` : ""}
+    <p class="note">Updated ${new Date(r.updated).toLocaleTimeString("en-IN")}. Rule-based SMC reading, not investment advice.</p>`;
 }
 
 function ctToggleFullscreen() {
-  if (ct.full) {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(() => {});
-  } else {
-    $("#ctCard").classList.toggle("fs");
-  }
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
 }
 
 function bindChartTab() {
   $("#ctForm").addEventListener("submit", (e) => { e.preventDefault(); ctOpen($("#ctQ").value); });
-  $("#ctQ").addEventListener("change", (e) => { if ($$(`#ctList option[value="${CSS.escape(e.target.value.toUpperCase())}"]`).length) ctOpen(e.target.value); });
   $("#ctQuick").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) ctOpen(b.dataset.s); });
   $("#ctTf").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; ct.tf = b.dataset.tf; ctDraw(); });
-  $("#ctInd").addEventListener("click", (e) => {
-    const b = e.target.closest(".ind"); if (!b) return;
-    prefs.ind[b.dataset.ind] = !prefs.ind[b.dataset.ind]; savePrefs(); ctDraw(false, true);
-  });
-  // In the page: SMC opens a new full-screen window. In that window: SMC switches the layer on/off.
-  $("#ctSmc").addEventListener("click", () => {
-    if (ct.full) { ct.smc = !ct.smc; ctDraw(false, true); } else ctOpenWindow(true);
-  });
-  $("#ctNew").addEventListener("click", () => ctOpenWindow(ct.smc));
+  $("#ctSmc").addEventListener("click", () => { ct.smc = !ct.smc; ctDraw(false, true); });
   $("#ctChange").addEventListener("click", () => {
-    if (ct.full) { const q = prompt("Which chart? (e.g. NIFTY, BANKNIFTY, SENSEX, RELIANCE)", ct.sym); if (q) ctOpen(q); }
-    else { $("#ctQ").value = ""; ctShowAsk(true); }
+    const q = prompt("Which chart? (e.g. NIFTY, BANKNIFTY, SENSEX, RELIANCE)", ct.sym || "");
+    if (q) ctOpen(q);
   });
   $("#ctFs").addEventListener("click", ctToggleFullscreen);
-  document.addEventListener("fullscreenchange", () => $("#ctCard").classList.toggle("fs", !!document.fullscreenElement || (!ct.full && $("#ctCard").classList.contains("fs"))));
+  document.addEventListener("fullscreenchange", () => $("#ctCard").classList.toggle("fs", !!document.fullscreenElement));
   document.addEventListener("keydown", (e) => {
-    if (state.mode !== "chart" || document.activeElement.tagName === "INPUT") return;
+    if (!ct.full || document.activeElement.tagName === "INPUT") return;
     if (e.key === "f" || e.key === "F") ctToggleFullscreen();
-    if (e.key === "Escape" && !ct.full) $("#ctCard").classList.remove("fs");
+    if (e.key === "s" || e.key === "S") { ct.smc = !ct.smc; ctDraw(false, true); }
   });
 }
 
@@ -880,22 +908,16 @@ function ctInit(p) {
   ct.sym = p.get("symbol") ? p.get("symbol").toUpperCase() : null;
   if (p.get("tf") && TF_LABEL[p.get("tf")]) ct.tf = p.get("tf");
   ct.smc = p.get("smc") === "1";
-  ct.full = p.get("full") === "1";
+  ct.full = p.get("full") === "1" && !!ct.sym;
   if (ct.full) {
     document.body.classList.add("fullchart", "ctfull");
-    $("#auto").checked = true;  // the chart window keeps itself fresh
-    document.title = `${ct.sym || "Chart"}${ct.smc ? " · SMC" : ""} · Sowmax`;
-    // Browsers only allow true full screen after a click or key press in the window
-    const go = () => document.documentElement.requestFullscreen && !document.fullscreenElement && document.documentElement.requestFullscreen().catch(() => {});
-    document.addEventListener("pointerdown", go, { once: true });
-    document.addEventListener("keydown", go, { once: true });
+    $("#auto").checked = true;  // the chart tab keeps itself fresh
   }
 }
 
-// force: fetch fresh candles (Scan now, auto-refresh) and keep the user's zoom; otherwise just show what we have
+// In the chart's own tab: draw / refresh it (force = fresh candles, keep zoom). In the main page: ask which chart.
 function loadChartTab(force) {
-  if (!ct.sym) { ctShowAsk(true); return; }
-  $("#ctAsk").hidden = true;
+  if (!ct.full) { ctShowAsk(); return; }
   if (!ct.data) return ctDraw(true);
   return ctDraw(!!force, true);
 }
