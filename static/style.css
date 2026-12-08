@@ -101,6 +101,11 @@ main { max-width: 1440px; margin: 0 auto; padding: 28px 28px 48px; }
 h1 { margin: 0; font-size: clamp(28px, 3.2vw, 40px); line-height: 1.08; letter-spacing: -.035em; font-weight: 800; }
 .grad { background: var(--brand-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .lede { margin: 10px 0 0; color: var(--muted); max-width: 400px; font-size: 14.5px; }
+.quote { margin: 16px 0 0; max-width: 440px; padding: 12px 16px; border-left: 3px solid var(--accent); border-radius: 0 12px 12px 0;
+  background: var(--panel); box-shadow: var(--shadow); cursor: pointer; user-select: none; opacity: 0; transition: opacity .35s; min-height: 58px; }
+.quote.in { opacity: 1; }
+.quote blockquote { margin: 0; font-size: 14px; font-style: italic; line-height: 1.5; color: var(--text-2); }
+.quote figcaption { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--accent); }
 .indices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .idx { position: relative; overflow: hidden; padding: 14px 16px 12px; border-radius: var(--r); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); min-height: 108px; }
 .idx .nm { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--muted); }

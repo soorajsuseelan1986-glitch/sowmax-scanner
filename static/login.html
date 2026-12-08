@@ -27,6 +27,7 @@
     .login-card button { width: 100%; margin-top: 22px; padding: 12px; font: inherit; font-size: 15px; font-weight: 700;
       color: #fff; background: var(--brand-grad); border: 0; border-radius: 11px; cursor: pointer; }
     .login-card button:hover { filter: brightness(1.06); }
+    .login-card .quote { margin: 22px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; text-align: center; cursor: default; }
     .login-card .err { margin: 0 0 6px; padding: 10px 12px; font-size: 13.5px; color: var(--down);
       background: var(--down-bg); border: 1px solid var(--down-line); border-radius: 10px; }
   </style>
@@ -50,7 +51,10 @@
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
       <button type="submit">Sign in</button>
+      <figure class="quote" id="quote"><blockquote></blockquote><figcaption></figcaption></figure>
     </form>
   </main>
+  <script src="/quotes.js"></script>
+  <script>showQuotes(document.getElementById("quote"));</script>
 </body>
 </html>

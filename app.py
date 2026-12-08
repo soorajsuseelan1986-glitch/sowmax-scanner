@@ -36,7 +36,7 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),  # HTTPS-only cookie on Render
 )
-PUBLIC_PATHS = {"/login", "/style.css"}
+PUBLIC_PATHS = {"/login", "/style.css", "/quotes.js"}  # quotes also show on the sign-in page
 LOGIN_HTML = (Path(__file__).parent / "static" / "login.html").read_text()
 
 
