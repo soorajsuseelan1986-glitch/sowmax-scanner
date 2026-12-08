@@ -1,8 +1,8 @@
 # Sowmax Scanner
 
 A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
-**SMC (Smart Money Concepts)** setups,
-plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX option trades.
+**SMC (Smart Money Concepts)** setups, plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX
+option trades. Tabs: **Intraday · Swing · SMC · Magic Indicator**.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
 - **Code:** https://github.com/soorajsuseelan1986-glitch/sowmax-scanner
@@ -59,6 +59,8 @@ Never put these values in the code: the GitHub repo is public. After changing th
 - One shared login. Broker data is licensed for your personal use, so don't give the login to others.
 - **Lockout:** 5 wrong passwords from one address (or 30 from anywhere) within 15 minutes block new sign-ins for
   up to 15 minutes, even with the right password. Browsers already signed in keep working. Restarting the server clears it.
+- The sign-in page shows a random trading quote (see [Quotes](#quotes)); it's the only file served before sign-in
+  besides the page itself and its stylesheet.
 
 ## Market holidays
 NSE trading holidays are in [`market_calendar.py`](market_calendar.py) (from NSE circular NSE/FAOP/71777 for 2026).
@@ -193,19 +195,28 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `universe.py` | Loads the stock lists from `data/`; index tickers |
 | `data/*.csv` | NSE's official Nifty 50 / Next 50 / 500 member files |
 | `market_calendar.py` | NSE trading holidays |
-| `static/` | Frontend (`index.html`, `app.js`, `style.css`, `login.html`) |
+| `static/` | Frontend (`index.html`, `app.js`, `style.css`, `login.html`, `quotes.js`) |
 | `render.yaml` | Render deployment settings |
 
 ## Customise
 - Stock lists: the NSE files in `data/`. NSE changes index members every March and September: download the
   fresh files (links at the top of `universe.py`) and replace them. REIT units are skipped automatically.
-- Rules and thresholds: `scanner.py` (`scan_intraday_one`, `scan_swing_one`)
-- Scan cache: intraday 60 s, swing 15 min (`CACHE_TTL` in `scanner.py`); lists over 150 stocks (Nifty 500) are
-  refreshed 5× less often (5 min / 75 min) so they don't hog the server. **Scan now** skips the cache.
+- Rules and thresholds: `scanner.py` (`scan_intraday_one`, `scan_swing_one`), `smc.py` (`SWING`, `FVG_MIN_ATR`,
+  `RECENT`, `scan_smc_one`)
+- Quotes: the list in `static/quotes.js` (see [Quotes](#quotes))
+- Scan cache: intraday 60 s, swing 15 min, SMC 2 min (`CACHE_TTL` in `scanner.py`); lists over 150 stocks
+  (Nifty 500) are refreshed 5× less often (5 / 75 / 10 min) so they don't hog the server. **Scan now** skips the cache.
   After that, a page refresh shows the last result instantly and updates it in the background; the footer
-  says "refreshing…" until the new result appears (up to 20 min old for intraday and 6 h for swing; `MAX_STALE`).
+  says "refreshing…" until the new result appears (up to 20 min old for intraday, 30 min for SMC and 6 h for swing;
+  `MAX_STALE`).
 - Chart cache: 30 s for intraday timeframes, 5 min for 1D/1W (`chart_data` in `scanner.py`).
   Charts never wait for a running scan.
+
+## Quotes
+The home page shows a trading quote under the heading. It changes every 20 seconds, and clicking it shows the next
+one. The sign-in page shows one random quote. Edit the list in [`static/quotes.js`](static/quotes.js): each entry is
+`["quote", "who said it"]`. Only name a person when the quote is well documented as theirs; otherwise use
+"Trading proverb".
 
 ## Troubleshooting
 | Problem | Likely cause / fix |
