@@ -144,7 +144,7 @@ def universes():
 
 @app.get("/api/scan/<mode>")
 def scan(mode):
-    if mode not in ("intraday", "swing"):
+    if mode not in ("intraday", "swing", "smc"):
         abort(404)
     universe = request.args.get("universe", "nifty50")
     if universe not in UNIVERSES:

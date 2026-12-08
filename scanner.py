@@ -382,17 +382,23 @@ def scan_swing_one(sym, df):
     }
 
 
+def scan_smc_one(sym, df):
+    import smc  # imported here: smc uses helpers from this module
+    return smc.scan_smc_one(sym, df)
+
+
 # --------------------------------------------------------------------------
 # Cached scan runner
 # --------------------------------------------------------------------------
 
 _cache = {}
 _lock = threading.Lock()
-CACHE_TTL = {"intraday": 60, "swing": 900}
-MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600}  # older than this -> make the user wait for fresh data
+CACHE_TTL = {"intraday": 60, "swing": 900, "smc": 120}
+MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600, "smc": 30 * 60}  # older than this -> make the user wait for fresh data
 BIG_UNIVERSE, BIG_TTL_FACTOR = 150, 5  # e.g. Nifty 500: refresh 5x less often so it doesn't hog the server
 _refreshing = set()
-CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", scan_swing_one)}
+CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", scan_swing_one),
+          "smc": ("60d", "15m", scan_smc_one)}
 
 
 def run_scan(mode, universe="nifty50", force=False):
@@ -596,6 +602,13 @@ def _chart_data(symbol, tf):
         last = df.iloc[-260:] if tf == "1d" else df.iloc[-52:]
         levels = {"52W H": _r(last["High"].max()), "52W L": _r(last["Low"].min())}
 
+    import smc
+    try:
+        smc_layer = smc.chart_overlay(df, ts)
+    except Exception as e:  # never lose the chart because of the SMC layer
+        print(f"smc overlay {symbol} {tf}: {e}")
+        smc_layer = None
+
     return {"symbol": symbol, "tf": tf, "label": label, "intraday": intraday,
             "candles": candles, "volume": vol, "overlays": overlays, "osc": osc,
-            "markers": markers[-30:], "levels": levels}
+            "markers": markers[-30:], "levels": levels, "smc": smc_layer}

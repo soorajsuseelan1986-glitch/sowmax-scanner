@@ -1,6 +1,7 @@
 # Sowmax Scanner
 
-A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday** and **swing** setups,
+A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
+**SMC (Smart Money Concepts)** setups,
 plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX option trades.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
@@ -127,6 +128,26 @@ day's volume (20-day average, excluding today), and the footer notes that swing 
 
 **Signal:** score ≥ +4 → Strong Buy, ≥ +2 → Buy, ≤ −2 → Sell, ≤ −4 → Strong Sell.
 
+## SMC scan (15-minute candles, Smart Money Concepts)
+The **SMC** tab reads market structure the way SMC traders mark charts, with fixed rules in [`smc.py`](smc.py)
+(so results are repeatable, and can differ a little from hand-drawn charts):
+
+- **Swings:** a high/low that is the extreme of 3 bars on each side (only known 3 bars later, never used earlier).
+- **BOS / CHoCH:** a candle *closes* beyond the last swing: BOS if it's with the trend, CHoCH if it flips it.
+- **Order block (OB):** the last opposite candle before the move that broke structure. Valid until price closes through it.
+- **Fair value gap (FVG):** a 3-candle gap of at least 0.1 ATR, open until price trades back through it.
+- **Liquidity:** sweeps (a wick through an untouched swing that closes back inside, in the last 2 bars) and equal highs/lows.
+- **Premium / discount:** where price sits in the range between the last swing highs and lows.
+
+Each stock gets +1 / −1 on 7 checks: 15-min structure · daily structure (from the same candles) · fresh BOS/CHoCH
+(last 20 bars) · discount (<40%) / premium (>60%) · retest of an order block (price left it, then came back) ·
+inside an open FVG · liquidity sweep. Same signal scale as the other scans (≥ +5 Strong Buy, ≥ +2 Buy).
+Stop = just beyond the nearest order block (or last swing), within 0.5–3 ATR. Target = 2R.
+
+**On every chart** there is an **SMC** button: order blocks (solid boxes), FVGs (dashed boxes), BOS/CHoCH lines,
+equal highs/lows (EQH/EQL) and the 50% equilibrium line. It's on by default in the SMC tab and off in the others.
+Cache: 2 minutes (10 minutes for Nifty 500). A Nifty 500 SMC scan downloads 60 days of 15-min candles per stock.
+
 ## Magic Indicator (index options)
 Open the **Magic Indicator** tab, then click NIFTY, BANK NIFTY or SENSEX.
 
@@ -156,6 +177,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - Data-feed status: `/api/feed` (`"source":"groww"` and `"connected":true` = live)
 - Chart diagnostics: `/api/debug/chart/TITAN?tf=5m`. Shows candle count, order, duplicates, empty values and raw
   Groww sample rows (no keys). Use it when a chart looks wrong.
+- SMC tab: `/?mode=smc`
 - Magic Indicator: `/?mode=magic&index=NIFTY`
 - Magic chart full-screen in its own tab: `/?mode=magic&index=NIFTY&full=1`
 
@@ -164,6 +186,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 |---|---|
 | `app.py` | Flask server: routes, login, data-feed status, warm-up |
 | `scanner.py` | Indicators, intraday/swing scans, charts, `_download()` (all candle fetching) |
+| `smc.py` | Smart Money Concepts: structure, order blocks, FVGs, liquidity; SMC scan and chart layer |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |

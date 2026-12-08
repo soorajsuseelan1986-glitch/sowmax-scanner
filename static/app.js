@@ -16,8 +16,8 @@ const state = {
   timer: null, chart: null, deepDone: false,
 };
 
-const BULL_TAGS = /Breakout|Bull|↑|Golden|Surge|Open = Low|Gap Up|52W High|Pullback|Bounce|Uptrend/;
-const BEAR_TAGS = /Breakdown|Bear|↓|Death|Open = High|Gap Down|52W Low|Downtrend|Overbought/;
+const BULL_TAGS = /Breakout|Bull|↑|Golden|Surge|Open = Low|Gap Up|52W High|Pullback|Bounce|Uptrend|Discount/;
+const BEAR_TAGS = /Breakdown|Bear|↓|Death|Open = High|Gap Down|52W Low|Downtrend|Overbought|Premium/;
 
 const fmt = (v, d = 2) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
 const pct = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
@@ -39,7 +39,7 @@ const ICONS = {
 function symCell(x) {
   const sub = state.mode === "intraday"
     ? (x.rvol != null ? `Vol ${x.rvol.toFixed(1)}× avg` : "")
-    : `${x.trend} trend`;
+    : state.mode === "smc" ? `${x.bias} structure` : `${x.trend} trend`;
   return `<div class="symcell">${avatar(x.symbol)}<div><b>${x.symbol}</b><small>${sub}</small></div></div>`;
 }
 function rsiCell(x) {
@@ -76,6 +76,19 @@ const COLS = {
     { k: "sl", t: "Stop → Target", n: 1, r: planCell, cls: "plancell" },
   ],
 };
+
+const biasCls = (b) => (b === "Bullish" ? "up" : b === "Bearish" ? "down" : "muted");
+COLS.smc = [
+  { k: "symbol", t: "Stock", r: symCell },
+  { k: "ltp", t: "LTP", n: 1, r: (x) => fmt(x.ltp) },
+  { k: "chg", t: "Change", n: 1, r: (x) => chgPill(x.chg) },
+  { k: "score", t: "Signal", r: signalCell },
+  { k: "tags", t: "Setups", r: tagsCell, cls: "tagcell", nosort: 1 },
+  { k: "bias", t: "15m / Daily", r: (x) => `<span class="${biasCls(x.bias)}">${x.bias}</span> <span class="muted">/</span> <span class="${biasCls(x.htf)}">${x.htf}</span>` },
+  { k: "event_ago", t: "Last break", n: 1, r: (x) => (x.last_event ? `<span class="${x.last_event.includes("↑") ? "up" : "down"}">${x.last_event}</span> <small class="muted">${x.event_ago} bars</small>` : "—") },
+  { k: "pd", t: "Range %", n: 1, r: (x) => (x.pd == null ? "—" : `<span class="${x.pd < 40 ? "up" : x.pd > 60 ? "down" : "muted"}" title="0% = bottom of the range (discount), 100% = top (premium)">${x.pd}%</span>`) },
+  { k: "sl", t: "Stop → Target", n: 1, r: planCell, cls: "plancell" },
+];
 
 function signalCell(x) {
   const bars = x.checks.map((c) => `<i class="${c.v > 0 ? "u" : c.v < 0 ? "d" : ""}"></i>`).join("");
@@ -191,7 +204,9 @@ function renderStats(rs) {
 }
 
 function rank(a, b) {
-  const m = (x) => (state.mode === "intraday" ? Math.abs(x.chg) + (x.rvol || 0) : Math.abs(x.chg_1w || 0) + (x.adx || 0) / 10);
+  const m = (x) => (state.mode === "intraday" ? Math.abs(x.chg) + (x.rvol || 0)
+    : state.mode === "smc" ? -(x.event_ago == null ? 999 : x.event_ago)  // fresher structure break first
+    : Math.abs(x.chg_1w || 0) + (x.adx || 0) / 10);
   return Math.abs(b.score) - Math.abs(a.score) || b.tags.length - a.tags.length || m(b) - m(a);
 }
 function renderPicks(rs) {
@@ -258,7 +273,7 @@ function openDrawer(sym) {
   if (!x) return;
   $("#dAv").outerHTML = `<span class="avatar lg" id="dAv" style="--h:${hue(sym)}">${initials(sym)}</span>`;
   $("#dSym").textContent = sym;
-  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${state.mode === "intraday" ? "Intraday scan (5 min)" : "Swing scan (daily)"}</span>`;
+  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: "Intraday scan (5 min)", swing: "Swing scan (daily)", smc: "SMC scan (15 min)" }[state.mode]}</span>`;
   $("#dPrice").innerHTML = `<span class="num">₹${fmt(x.ltp)}</span>${chgPill(x.chg)}`;
   $("#dChecks").innerHTML = x.checks.map((c) => {
     const k = c.v > 0 ? "u" : c.v < 0 ? "d" : "z";
@@ -273,7 +288,7 @@ function openDrawer(sym) {
        <div class="box tg"><div class="k">Target</div><div class="v up">${fmt(x.target)}</div></div>
        <div class="rr"><div class="rr-bar"><i></i><i></i></div>
          <div class="rr-l"><span class="down">Risk ₹${fmt(risk)} (${(risk / x.entry * 100).toFixed(2)}%)</span><span class="up">Reward ₹${fmt(risk * 2)}</span></div></div>
-       <p class="note">${state.mode === "intraday" ? "Stop is set from the Supertrend line and ATR." : "Stop is set from the 10-day swing low/high, kept within 1–3× ATR."}</p>`
+       <p class="note">${{ intraday: "Stop is set from the Supertrend line and ATR.", swing: "Stop is set from the 10-day swing low/high, kept within 1–3× ATR.", smc: "Stop is just beyond the nearest order block (or the last swing), kept within 0.5–3× ATR." }[state.mode]}</p>`
     : `<p class="note">No clear direction, so there is no trade plan.</p>`;
   $("#dTags").innerHTML = x.tags.length ? x.tags.map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("") : `<span class="muted">None</span>`;
 
@@ -299,7 +314,10 @@ const IND = [
   { k: "sig", t: "Signals", c: "#ff8a3d" },
   { k: "lvl", t: "Levels", c: "#94a3b8" },
   { k: "plan", t: "SL / Target", c: "#ff6b6f" },
+  { k: "smc", t: "SMC", c: "#7c5cff" },
 ];
+// SMC drawings are on by default in the SMC tab and off elsewhere; each has its own setting.
+const smcKey = () => (state.mode === "smc" ? "smc" : "smcx");
 const OVERLAY_STYLE = {
   "EMA 9": { ind: "ma", color: "#f5a524" }, "EMA 21": { ind: "ma", color: "#9b85ff" },
   "EMA 20": { ind: "ma", color: "#f5a524" }, "EMA 50": { ind: "ma", color: "#9b85ff" }, "EMA 200": { ind: "ma", color: "#22b8f0", width: 2.5 },
@@ -311,7 +329,7 @@ const TF_LABEL = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "30m": "30 min
 const TF_BARS = { "1m": 240, "5m": 150, "15m": 130, "30m": 120, "1h": 150, "1d": 130, "1wk": 120 };
 const chartCache = new Map();
 const prefs = (() => {
-  const def = { tf: { intraday: "5m", swing: "1d" }, ind: { ma: true, vwap: true, st: true, bb: false, sig: true, lvl: true, plan: true }, osc: "rsi" };
+  const def = { tf: { intraday: "5m", swing: "1d", smc: "15m" }, ind: { ma: true, vwap: true, st: true, bb: false, sig: true, lvl: true, plan: true, smc: true, smcx: false }, osc: "rsi" };
   try { const p = JSON.parse(localStorage.getItem("chartPrefs")); if (p) return { ...def, ...p, ind: { ...def.ind, ...p.ind }, tf: { ...def.tf, ...p.tf } }; } catch {}
   return def;
 })();
@@ -332,7 +350,7 @@ function renderChartControls() {
   $$("#oscGroup button").forEach((b) => b.classList.toggle("on", b.dataset.osc === prefs.osc));
   const intraday = !["1d", "1wk"].includes(tf);
   $("#indGroup").innerHTML = IND.filter((i) => !(i.k === "vwap" && (!intraday || tf === "1h")))
-    .map((i) => `<button class="ind ${prefs.ind[i.k] ? "on" : ""}" data-ind="${i.k}" style="--c:${i.c}"><i></i>${i.t}</button>`).join("");
+    .map((i) => { const k = i.k === "smc" ? smcKey() : i.k; return `<button class="ind ${prefs.ind[k] ? "on" : ""}" data-ind="${k}" style="--c:${i.c}"><i></i>${i.t}</button>`; }).join("");
 }
 
 async function drawChart(sym, x) {
@@ -421,11 +439,14 @@ function buildChart(el, d, x) {
     if (name !== "Supertrend" && !name.startsWith("BB")) legendSeries.push([name, s, col(st.color)]);
   });
 
+  const marks = [];
   if (prefs.ind.sig && d.markers.length) {
-    L.createSeriesMarkers(cs, d.markers.map((m) => m.side === "buy"
+    marks.push(...d.markers.map((m) => m.side === "buy"
       ? { time: m.time, position: "belowBar", color: UP, shape: "arrowUp", text: "BUY" }
       : { time: m.time, position: "aboveBar", color: DN, shape: "arrowDown", text: "SELL" }));
   }
+  if (prefs.ind[smcKey()] && d.smc) marks.push(...drawSmc(chart, cs, d, UP, DN));
+  if (marks.length) L.createSeriesMarkers(cs, marks.sort((a, b) => a.time - b.time));
   if (prefs.ind.lvl) {
     Object.entries(d.levels).forEach(([k, p]) => p != null && cs.createPriceLine({ price: p, color: "#94a3b8", lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: k }));
   }
@@ -470,6 +491,39 @@ function buildChart(el, d, x) {
   };
   paint(null);
   chart.subscribeCrosshairMove((p) => paint(p && p.time != null ? p.time : null));
+}
+
+// SMC layer: order blocks / FVGs as shaded boxes, BOS / CHoCH lines, liquidity and equilibrium levels.
+// Returns the markers to add to the candles. None of it changes the price scale.
+function drawSmc(chart, cs, d, UP, DN) {
+  const L = LightweightCharts, s = d.smc, noScale = { autoscaleInfoProvider: () => null };
+  const rgba = (hex, a) => { const n = parseInt(hex.replace("#", ""), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+  const hex = (c) => (c.startsWith("#") ? c : "#7c5cff");
+  const times = d.candles.map((c) => c.time);
+  s.zones.forEach((z) => {
+    const base = hex(z.dir > 0 ? UP : DN), a = z.kind === "OB" ? 0.2 : 0.1;
+    const pts = times.filter((t) => t >= z.from && t <= z.to).map((t) => ({ time: t, value: z.top }));
+    if (!pts.length) return;
+    const b = chart.addSeries(L.BaselineSeries, {
+      baseValue: { type: "price", price: z.bottom }, lineWidth: 1, lineStyle: z.kind === "OB" ? 0 : 2,
+      topLineColor: rgba(base, 0.55), topFillColor1: rgba(base, a), topFillColor2: rgba(base, a),
+      bottomLineColor: "rgba(0,0,0,0)", bottomFillColor1: "rgba(0,0,0,0)", bottomFillColor2: "rgba(0,0,0,0)",
+      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, ...noScale,
+    });
+    b.setData(pts);
+    b.createPriceLine({ price: z.bottom, color: rgba(base, 0.55), lineWidth: 1, lineStyle: z.kind === "OB" ? 0 : 2, axisLabelVisible: false,
+      title: `${z.dir > 0 ? "Bull" : "Bear"} ${z.kind}` });
+  });
+  const marks = [];
+  s.breaks.forEach((e) => {
+    const col = e.dir > 0 ? UP : DN;
+    const ln = chart.addSeries(L.LineSeries, { color: col, lineWidth: 1, lineStyle: e.kind === "BOS" ? 0 : 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, ...noScale });
+    ln.setData([{ time: e.from, value: e.level }, { time: e.to, value: e.level }].filter((p, i, arr) => i === 0 || p.time > arr[0].time));
+    marks.push({ time: e.to, position: e.dir > 0 ? "aboveBar" : "belowBar", color: col, shape: "circle", size: 0.4, text: e.kind });
+  });
+  s.liquidity.forEach((q) => cs.createPriceLine({ price: q.price, color: "#f5a524", lineWidth: 1, lineStyle: 3, axisLabelVisible: true, title: q.label }));
+  if (s.range && s.range.eq != null) cs.createPriceLine({ price: s.range.eq, color: "#7c5cff", lineWidth: 1, lineStyle: 1, axisLabelVisible: false, title: "EQ (50%)" });
+  return marks;
 }
 
 function redrawFromCache() { if (current) drawChart(current.sym, current.x); }
@@ -695,7 +749,7 @@ function buildMagicChart(d) {
 // ---------- misc ----------
 function setAuto() {
   clearInterval(state.timer);
-  const sec = state.mode === "swing" ? 900 : 60;
+  const sec = { swing: 900, smc: 120 }[state.mode] || 60;
   $("#autoLbl").textContent = `Auto ${sec < 120 ? sec + "s" : sec / 60 + "m"}`;
   if ($("#auto").checked) state.timer = setInterval(() => load(), sec * 1000);
 }
@@ -810,7 +864,7 @@ async function init() {
   try { t = localStorage.getItem("theme"); } catch {}
   document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const p = new URLSearchParams(location.search);
-  setMode(["swing", "magic"].includes(p.get("mode")) ? p.get("mode") : "intraday");
+  setMode(["swing", "magic", "smc"].includes(p.get("mode")) ? p.get("mode") : "intraday");
   if (p.get("index")) mg.sel = p.get("index").toUpperCase();
   if (p.get("view") === "index") {
     mg.view = "index";
