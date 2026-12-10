@@ -204,7 +204,9 @@ and scores it like a trader would:
 - Tables: **minimum stop width** (the same trades with 0 / 0.4 / 0.6 / 0.8 / 1 / 1.2% stops; the current one is
   highlighted), **by signal**, **by time of entry**, **by side**, **by the scanner's own stop width**, **by setup tag**
   (best first), and the latest 40 trades.
-- Lists up to 100 stocks (Nifty 500 uses its first 100). About a minute for Nifty 50; the result is kept 30 minutes.
+- Lists up to 100 stocks (Nifty 500 uses its first 100). It runs **in the background**: the card shows its progress,
+  and **scans never wait for it** (it pauses whenever a scan is running, so on Render's small CPU it can take a few
+  minutes). The replayed signals are kept 30 minutes, so changing the costs % is instant.
 - First result (Nifty 50, 12 Nov – 10 Dec 2026): **−0.10R a trade** after costs, so taking every signal lost money;
   sells did better than buys, and Gap Up / ORB Breakdown / PDH Breakout were the only tags above 0. A month is a
   small sample: check again as more days come in.
@@ -366,6 +368,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
 | Time machine: an older day isn't in the list | Only the last 4 trading days are kept (the intraday data covers 5 days, and each replay needs the day before for previous-day high/low). |
+| Scans slow while a backtest runs | Fixed: the backtest now runs in the background and pauses for scans. If scans are still slow, read the footer ("scanned in …s"): on Render's free plan Nifty 500 takes minutes; Nifty 50 should take seconds. |
 | Time machine is slow the first time on Nifty 500 | It downloads the day's 5-min candles for all 500 stocks once (about a minute). After that, every time and day is instant. |
 | Chart tab: nothing opens after entering a symbol | Chrome blocked the new tab. Click the pop-up icon at the right of the address bar and allow pop-ups for the site (or it opens in the same tab). |
 | Chart tab: "No chart found for …" | The symbol isn't known: pick one from the suggestions (NSE symbol, e.g. `M&M`, `BAJAJ-AUTO`) or an index name (`NIFTY`, `BANKNIFTY`, `SENSEX`). |

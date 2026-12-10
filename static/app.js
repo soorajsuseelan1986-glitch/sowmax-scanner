@@ -540,29 +540,53 @@ function renderBacktest(d) {
         <td><span class="oc ${t.status}">${{ target: "✓ Target", stop: "✕ Stop", closed: "■ 15:15" }[t.status]}</span> <small class="muted">${t.at}</small></td><td class="n">${fmt(t.exit)}</td><td class="n"><b class="${cls(t.R)}">${R(t.R)}</b></td></tr>`).join("")}</tbody></table></details>
     <p class="tm-note">Past results on ${d.days} days don't guarantee future ones; a month is a small sample. Run in ${d.elapsed}s.</p>`;
   $("#bt").hidden = false;
-  $("#btClose").addEventListener("click", () => ($("#bt").hidden = true));
+  $("#btClose").addEventListener("click", () => { clearTimeout(btPoll); $("#bt").hidden = true; });
   $("#btRun").addEventListener("click", () => loadBacktest(true));
 }
 
+// Runs in the background on the server (scans keep working); this checks back every 2 s.
+let btPoll = null;
 async function loadBacktest(force = false) {
-  if (loadBusy) return;
-  const btn = $("#tmBt"); btn.disabled = true; loadBusy = true;
-  scanModalStart("backtest", "Backtest of the last month");
-  try {
-    const c = $("#btCost") ? $("#btCost").value : "";
-    const r = await fetch(`/api/backtest?universe=${state.universe}${c ? `&cost=${c}` : ""}${force ? "&force=1" : ""}`);
-    if (r.status === 401) { location.href = "/login"; return; }
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
-    renderBacktest(d);
-    $("#bt").scrollIntoView({ behavior: "smooth", block: "start" });
-  } catch (e) {
-    $("#bt").innerHTML = `<div class="bt-verdict down">Backtest failed: ${e.message}</div>`;
-    $("#bt").hidden = false;
-  } finally {
-    btn.disabled = false; loadBusy = false;
-    scanModalStop();
-  }
+  clearTimeout(btPoll);
+  const btn = $("#tmBt"), uni = state.universe, t0 = Date.now();
+  const c = $("#btCost") ? $("#btCost").value : "";
+  btn.disabled = true;
+  const box = $("#bt");
+  const showRunning = (p) => {
+    const done = p && p.done, total = p && p.total;
+    const frac = p && p.phase === "backtest" && total ? 0.15 + 0.85 * (done / total) : p && p.phase === "download" && total ? 0.15 * (done / total) : 0.03;
+    box.innerHTML = `<div class="bt-head"><div><b>Backtest</b> <span class="muted">· running in the background</span></div>
+      <div class="bt-ctrl"><button class="icon-btn" id="btClose" aria-label="Close backtest">✕</button></div></div>
+      <div class="bt-run"><div class="spinner"></div><div>
+        <b>${p && p.phase === "backtest" ? `Replaying the month: ${done || 0} / ${total} stocks` : "Downloading a month of 5-min candles…"}</b>
+        <span>${p && p.remaining ? `About ${dur(p.remaining)} left · ` : ""}${dur((Date.now() - t0) / 1000)} so far. Scans keep working meanwhile (the backtest pauses for them), so carry on browsing.</span>
+        <div class="sm-bar"><i style="width:${Math.max(3, frac * 100)}%"></i></div></div></div>`;
+    box.hidden = false;
+    $("#btClose").addEventListener("click", () => { clearTimeout(btPoll); box.hidden = true; btn.disabled = false; });
+  };
+  const step = async (first) => {
+    if (state.universe !== uni || state.mode !== "intraday") { btn.disabled = false; return; }
+    try {
+      const r = await fetch(`/api/backtest?universe=${uni}${c ? `&cost=${c}` : ""}${force && first ? "&force=1" : ""}`);
+      if (r.status === 401) { location.href = "/login"; return; }
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 202) {
+        showRunning(d.progress);
+        if (first) box.scrollIntoView({ behavior: "smooth", block: "start" });
+        btPoll = setTimeout(() => step(false), 2000);
+        return;
+      }
+      if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
+      renderBacktest(d);
+      if (first) box.scrollIntoView({ behavior: "smooth", block: "start" });
+      btn.disabled = false;
+    } catch (e) {
+      box.innerHTML = `<div class="bt-verdict down">Backtest failed: ${e.message}</div>`;
+      box.hidden = false;
+      btn.disabled = false;
+    }
+  };
+  step(true);
 }
 
 function setReplay(date, time) {
@@ -1433,7 +1457,8 @@ async function init() {
   bindSize();
   $("#smHide").addEventListener("click", () => { sm.hidden = true; scanModalStop(); });
   setAuto();
-  load().then(() => { if (state.mode === "intraday" && new URLSearchParams(location.search).get("bt")) loadBacktest(); });  // ?bt=1 opens the backtest
+  load();
+  if (state.mode === "intraday" && new URLSearchParams(location.search).get("bt")) loadBacktest();  // ?bt=1 opens the backtest  // ?bt=1 opens the backtest
   feedStatus();
 }
 

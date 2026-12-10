@@ -215,9 +215,11 @@ def backtest_run():
         cost = float(request.args["cost"]) if request.args.get("cost") else None
     except ValueError:
         abort(400, "bad cost")
-    d = backtest.run(universe, cost, force=request.args.get("force") == "1")
-    if not d or not d.get("overall"):
-        return jsonify({"error": "Not enough intraday data to backtest yet. Try again in a minute."}), 503
+    state, d = backtest.status(universe, cost, force=request.args.get("force") == "1")
+    if state == "running":  # runs in the background; the page checks back every few seconds
+        return jsonify({"state": "running", "progress": scanner.progress("backtest", universe)}), 202
+    if state == "error" or not d or not d.get("overall"):
+        return jsonify({"error": d if state == "error" else "Not enough intraday data to backtest yet. Try again in a minute."}), 503
     return jsonify(d)
 
 

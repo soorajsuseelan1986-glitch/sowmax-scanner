@@ -33,6 +33,13 @@ CACHE_TTL = 30 * 60
 
 _cache = {}  # (universe, cost) -> (time, result)
 _raw = {}  # universe -> (time, {ticker: candles})
+_cands = {}  # universe -> (time, candidates, days): the slow part, so a new cost % is instant
+_jobs = {}  # universe -> {"running": bool, "error": str|None}
+
+
+def _scan_running():
+    """True while a live scan is being computed: the backtest then steps aside."""
+    return any(k[0] != "backtest" and v.get("state") == "running" for k, v in list(scanner._progress.items()))
 
 
 def _candles(universe):
@@ -129,6 +136,11 @@ def candidates(universe):
                 win = df[(df.index.date >= dates[max(0, j - 2)]) & (df.index.date <= day)]  # 3 days is plenty of warm-up
                 today = win[win.index.date == day]
                 sq = pd.Timestamp(datetime(day.year, day.month, day.day, *SQUARE_OFF), tz=IST)
+                # Live scans come first: pause while one runs, and always let other threads in.
+                # (Render's small CPU would otherwise be busy with the backtest for minutes.)
+                while _scan_running():
+                    time.sleep(0.2)
+                time.sleep(0.002)
                 for slot in SLOTS:
                     hh, mm = map(int, slot.split(":"))
                     cutoff = pd.Timestamp(datetime(day.year, day.month, day.day, hh, mm), tz=IST)
@@ -171,27 +183,68 @@ def _trades(cands, min_stop, cost):
     return out
 
 
-def run(universe="nifty50", cost=None, force=False):
-    cost = COST_PCT if cost is None else max(0.0, min(float(cost), 1.0))
-    ck = (universe, round(cost, 3))
-    with _lock:
-        hit = _cache.get(ck)
-    if hit and not force and time.time() - hit[0] < CACHE_TTL:
-        return hit[1]
+def _job(universe):
     key = ("backtest", universe)
     t0 = time.time()
-    with _lock:
-        scanner._progress[key] = {"state": "waiting", "since": time.time(), "done": 0, "phase": "download",
-                                  "total": min(len(UNIVERSES[universe]["symbols"]), MAX_STOCKS),
-                                  "expected": scanner._expected("backtest", universe)}
     try:
-        with scanner._scan_lock:  # heavy: one at a time with the scans
-            cands, days = candidates(universe)
+        cands, days = candidates(universe)
+        with _lock:
+            _cands[universe] = (time.time(), cands, days)
+        scanner._last_elapsed[key] = round(time.time() - t0, 1)  # for the time estimate next time
+        _jobs[universe] = {"running": False, "error": None if cands else "Not enough intraday data to backtest yet."}
+    except Exception as e:
+        print(f"[backtest] {universe} failed:", type(e).__name__, e)
+        _jobs[universe] = {"running": False, "error": f"{type(e).__name__}: {e}"}
     finally:
         with _lock:
             scanner._progress.pop(key, None)
 
-    scanner._last_elapsed[key] = round(time.time() - t0, 1)  # for the pop-up's time estimate next time
+
+def status(universe="nifty50", cost=None, force=False):
+    """("done", result) | ("running", None) | ("error", message). Starts the backtest in the
+    background if needed, so scans never wait for it and the page just checks back."""
+    cost = COST_PCT if cost is None else max(0.0, min(float(cost), 1.0))
+    ck = (universe, round(cost, 3))
+    key = ("backtest", universe)
+    with _lock:
+        hit = _cache.get(ck)
+        cand = _cands.get(universe)
+        job = _jobs.get(universe) or {}
+        if job.get("running"):
+            return "running", None
+        if force:
+            _cache.pop(ck, None)
+            hit = cand = None
+            _cands.pop(universe, None)
+    if hit and time.time() - hit[0] < CACHE_TTL:
+        return "done", hit[1]
+    if cand and time.time() - cand[0] < CACHE_TTL:
+        return "done", run(universe, cost)
+    if job.get("error") and not force:
+        _jobs.pop(universe, None)
+        return "error", job["error"]
+    with _lock:
+        if (_jobs.get(universe) or {}).get("running"):
+            return "running", None
+        _jobs[universe] = {"running": True, "error": None}
+        n = min(len(UNIVERSES[universe]["symbols"]), MAX_STOCKS)
+        scanner._progress[key] = {"state": "running", "since": time.time(), "started": time.time(), "done": 0,
+                                  "phase": "download", "total": n, "expected": scanner._expected("backtest", universe)}
+    import threading
+    threading.Thread(target=_job, args=(universe,), daemon=True).start()
+    return "running", None
+
+
+def run(universe="nifty50", cost=None):
+    """Build the report from the cached candidates (fast)."""
+    cost = COST_PCT if cost is None else max(0.0, min(float(cost), 1.0))
+    ck = (universe, round(cost, 3))
+    with _lock:
+        cand = _cands.get(universe)
+    if not cand or not cand[1]:
+        return None
+    cands, days = cand[1], cand[2]
+    t0 = time.time()
     cur = scanner.MIN_STOP_PCT
     first = _first_per_day(cands, lambda c: True)  # what you'd trade taking every first signal
     trades = _trades(first, cur, cost)
@@ -235,7 +288,7 @@ def run(universe="nifty50", cost=None, force=False):
         "recent": [{"symbol": t["sym"], "day": t["day"].isoformat(), "time": t["slot"], "signal": t["signal"],
                     "entry": _r(t["entry"]), "exit": _r(t["exit"]), "status": t["status"], "at": t["at"],
                     "risk_pct": _r(t["risk_pct"]), "R": _r(t["R"])} for t in recent],
-        "elapsed": round(time.time() - t0, 1),
+        "elapsed": scanner._last_elapsed.get(("backtest", universe), round(time.time() - t0, 1)),
         "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
     with _lock:
