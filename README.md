@@ -73,6 +73,12 @@ hides it; the scan carries on.
   everything in one go, so the bar follows the time estimate.
 - If another scan is already running (one at a time), it says **"Waiting for another scan to finish"** and names it.
 - Progress as data: `/api/progress?mode=intraday&universe=nifty500`.
+- **When the pop-up closes, the stocks appear.** If the scan failed, the page retries once by itself (after 3 s). If
+  it still fails, the table says why (e.g. *"The scan didn't finish (HTTP 500)"*) instead of staying blank, and the
+  bottom line reads *"Scan failed: … Press Scan now to try again."* If your login expired, it sends you to the login page.
+- Each card (outlook, top picks, time machine, stats) is drawn on its own, so a problem in one card can't stop the
+  stock table from showing; the bottom line then names the card that couldn't be drawn.
+- Auto-refresh skips a turn while a scan is still running, so slow scans (e.g. Nifty 500) don't pile up.
 
 ## Market holidays
 NSE trading holidays are in [`market_calendar.py`](market_calendar.py) (from NSE circular NSE/FAOP/71777 for 2026).
