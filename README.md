@@ -74,6 +74,7 @@ hides it; the scan carries on.
   stock + 2 s). With Groww the stock counter moves live (e.g. 120 / 500) and the estimate follows it; Yahoo downloads
   everything in one go, so the bar follows the time estimate.
 - If another scan is already running (one at a time), it says **"Waiting for another scan to finish"** and names it.
+  The backtest isn't in that queue: it runs in the background with its own progress in the backtest card.
 - Progress as data: `/api/progress?mode=intraday&universe=nifty500`.
 - **When the pop-up closes, the stocks appear.** If the scan failed, the page retries once by itself (after 3 s). If
   it still fails, the table says why (e.g. *"The scan didn't finish (HTTP 500)"*) instead of staying blank, and the
@@ -210,7 +211,9 @@ and scores it like a trader would:
 - First result (Nifty 50, 12 Nov – 10 Dec 2026): **−0.10R a trade** after costs, so taking every signal lost money;
   sells did better than buys, and Gap Up / ORB Breakdown / PDH Breakout were the only tags above 0. A month is a
   small sample: check again as more days come in.
-- Link: `/?mode=intraday&bt=1` opens it. Data: `/api/backtest?universe=nifty50&cost=0.08`. Code: [`backtest.py`](backtest.py).
+- Link: `/?mode=intraday&bt=1` opens it. Data: `/api/backtest?universe=nifty50&cost=0.08` (answers `202` with
+  `{"state":"running","progress":{…}}` while it runs: call again every few seconds; `&force=1` replays afresh).
+  Code: [`backtest.py`](backtest.py).
 
 ## Swing scan (daily candles)
 6 checks: Price vs EMA 20 · EMA 20/50 · EMA 50/200 · MACD vs signal · RSI · ADX with +DI/−DI.
