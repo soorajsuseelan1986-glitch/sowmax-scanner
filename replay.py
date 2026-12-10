@@ -1,0 +1,141 @@
+"""Intraday "time machine": what the intraday scanner showed at a chosen time, and what happened next.
+
+For a day and a time (e.g. 09:20), each stock is scanned using only the 5-minute candles that had
+finished by then (the 09:15 candle finishes at 09:20). Then the candles after that time show the
+outcome of its trade plan:
+  target  - price reached the target before the stop
+  stop    - price hit the stop first (if one candle touches both, it counts as a stop: we can't
+            know which came first inside a candle)
+  open    - neither yet (today, market still running): profit/loss at the latest price
+  closed  - neither all day: profit/loss at the day's close
+Stocks with no trade plan (Neutral) just show how far price moved after that time.
+"""
+import time
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+
+import scanner
+from scanner import IST, _lock, _r, _raw_cache, scan_intraday_one
+from universe import UNIVERSES
+
+BAR = pd.Timedelta(minutes=5)
+FIRST, LAST = (9, 20), (15, 30)  # earliest time with a finished candle; market close
+
+
+def times():
+    """Selectable times: 09:20 ... 15:30 every 5 minutes."""
+    out, t = [], datetime(2000, 1, 1, *FIRST)
+    while (t.hour, t.minute) <= LAST:
+        out.append(t.strftime("%H:%M"))
+        t += timedelta(minutes=5)
+    return out
+
+
+def _candles(universe):
+    """Intraday 5-min candles for the universe, reusing the last intraday scan's download if fresh."""
+    key = ("intraday", universe)
+    with _lock:
+        hit = _raw_cache.get(key)
+    if hit and time.time() - hit[0] < 90:
+        return hit[1]
+    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]]
+    data = scanner._download(tickers, "5d", "5m")
+    with _lock:
+        _raw_cache[key] = (time.time(), data)
+    return data
+
+
+def _outcome(r, after, live_day):
+    """Follow the trade plan through the candles after the chosen time."""
+    entry = r["ltp"]
+    out = {"status": None, "at": None, "exit": None, "pnl": None, "move": None, "best": None, "worst": None}
+    if after is None or after.empty or not entry:
+        return out
+    last = float(after["Close"].iloc[-1])
+    out["move"] = _r((last / entry - 1) * 100)
+    side = 1 if r["score"] > 0 else -1 if r["score"] < 0 else 0
+    if not side or r["sl"] is None:
+        return out
+    sl, tgt = r["sl"], r["target"]
+    hi, lo = after["High"].values, after["Low"].values
+    out["best"] = _r(((hi.max() if side > 0 else lo.min()) / entry - 1) * 100 * side)
+    out["worst"] = _r(((lo.min() if side > 0 else hi.max()) / entry - 1) * 100 * side)
+    for t, h, l in zip(after.index, hi, lo):
+        stop_hit = l <= sl if side > 0 else h >= sl
+        tgt_hit = h >= tgt if side > 0 else l <= tgt
+        if stop_hit:  # checked first: if a candle touches both, assume the worse case
+            out.update(status="stop", at=(t + BAR).strftime("%H:%M"), exit=_r(sl))
+            break
+        if tgt_hit:
+            out.update(status="target", at=(t + BAR).strftime("%H:%M"), exit=_r(tgt))
+            break
+    else:  # neither level touched: still running today, or closed at the day's last price
+        out.update(status="open" if live_day else "closed", exit=_r(last))
+    out["pnl"] = _r((out["exit"] / entry - 1) * 100 * side)
+    return out
+
+
+def replay(universe="nifty50", day=None, at="09:20"):
+    t0 = time.time()
+    data = _candles(universe)
+    # trading days in the data that have a previous day (the scan needs yesterday's high/low/close)
+    all_days = sorted({d for df in data.values() if df is not None and len(df) for d in df.index.date})
+    days = all_days[1:]
+    if not days:
+        return None
+    day = date.fromisoformat(day) if day else days[-1]
+    if day not in days:
+        day = days[-1]
+    if at not in times():
+        at = "09:20"
+    hh, mm = map(int, at.split(":"))
+    cutoff = pd.Timestamp(datetime(day.year, day.month, day.day, hh, mm), tz=IST)
+    now = pd.Timestamp.now(tz=IST)
+    live_day = day == now.date() and scanner.market_status()[0] == "open"
+    future = cutoff > now
+
+    results, failed = [], []
+    for sym in UNIVERSES[universe]["symbols"]:
+        df = data.get(sym + ".NS")
+        if df is None or df.empty:
+            failed.append(sym)
+            continue
+        df = df[df.index.date <= day]
+        seen = df[df.index + BAR <= cutoff]  # only candles that had finished by the chosen time
+        if seen.empty or seen.index[-1].date() != day:
+            continue  # no candle of that day yet at that time
+        try:
+            r = scan_intraday_one(sym, seen)
+        except Exception as e:
+            print(f"[replay] {sym}: {e}")
+            r = None
+        if not r:
+            continue
+        after = df[(df.index + BAR > cutoff) & (df.index.date == day)]
+        r["outcome"] = _outcome(r, after, live_day)
+        results.append(r)
+
+    with_plan = [r for r in results if r["outcome"]["status"]]  # stocks that had a trade plan and later candles
+    hits = sum(r["outcome"]["status"] == "target" for r in results)
+    stops = sum(r["outcome"]["status"] == "stop" for r in results)
+    pnls = [r["outcome"]["pnl"] for r in with_plan if r["outcome"]["pnl"] is not None]
+    strong = [r for r in results if r["signal"].startswith("Strong") and r["outcome"]["pnl"] is not None]
+    summary = {
+        "signals": len(with_plan), "target": hits, "stop": stops,
+        "open": len(with_plan) - hits - stops,
+        "win_rate": _r(hits / (hits + stops) * 100, 0) if hits + stops else None,
+        "avg_pnl": _r(sum(pnls) / len(pnls)) if pnls else None,
+        "strong": len(strong),
+        "strong_avg_pnl": _r(sum(r["outcome"]["pnl"] for r in strong) / len(strong)) if strong else None,
+    }
+    status, label = scanner.market_status()
+    return {
+        "mode": "intraday", "universe": universe, "universe_name": UNIVERSES[universe]["name"],
+        "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "elapsed": round(time.time() - t0, 1), "source": scanner.data_source(),
+        "market": {"status": status, "label": label}, "indices": scanner.get_indices(),
+        "results": results, "failed": failed, "outdated": [],
+        "replay": {"date": day.isoformat(), "time": at, "days": [d.isoformat() for d in days], "times": times(),
+                   "live_day": live_day, "future": future, "summary": summary},
+    }

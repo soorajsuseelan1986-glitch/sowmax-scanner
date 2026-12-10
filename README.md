@@ -119,6 +119,22 @@ Setups it tags: ORB Breakout/Breakdown, PDH/PDL break, Supertrend flip, EMA cros
 (relative volume vs. the same time on previous days), Open = Low / Open = High, Gap up/down.
 Stop = Supertrend/ATR. Target = 2× risk (2R).
 
+### Time machine (intraday replay)
+The intraday list changes through the day. The **Time machine** bar above the Intraday results shows it as it was
+at any time, and what happened next:
+
+- Pick a **day** (the last 4 trading days) and a **time** (09:20 to 15:30, every 5 minutes, or the quick buttons).
+  Each stock is scanned using **only the 5-minute candles finished by then** (the 09:15 candle finishes at 09:20),
+  so the list, signals, setups and trade plans are exactly what the scanner would have shown.
+- The **Outcome** column follows each trade plan through the rest of that day: **Target hit** or **Stop hit**
+  (with the time), **Open** (today, still running, P/L at the latest price) or **Closed** (neither all day, P/L at the
+  close). If one candle touches both levels it counts as a stop, since the order inside a candle is unknown.
+  Hover a result for the best and worst move along the way. Stocks without a plan show how far price moved.
+- The summary shows trade plans, targets, stops, still open, the **win rate** (targets vs stops), the average result,
+  and the average for Strong signals. Click a number to filter the table. **● Live** goes back to the live scan.
+- Link: `/?mode=intraday&at=09:20&date=2026-12-10`. Data: `/api/replay?universe=nifty50&date=2026-12-10&time=09:20`.
+- Code: [`replay.py`](replay.py). It reuses the last intraday scan's candles, so replays are instant after a scan.
+
 ## Swing scan (daily candles)
 6 checks: Price vs EMA 20 · EMA 20/50 · EMA 50/200 · MACD vs signal · RSI · ADX with +DI/−DI.
 
@@ -209,13 +225,14 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 ## Project files
 | File | What it does |
 |---|---|
-| `app.py` | Flask server: routes, login, data-feed status, warm-up |
-| `scanner.py` | Indicators, intraday/swing scans, charts, `_download()` (all candle fetching) |
-| `smc.py` | Smart Money Concepts: structure, order blocks, FVGs, liquidity; SMC scan and chart layer |
+| `app.py` | Flask server: routes, login and lockout, data-feed status, chart / SMC / symbol APIs, warm-up |
+| `scanner.py` | Indicators, scan runner and caches, chart data, `smc_report()` for the Chart tab, `_download()` (all candle fetching) |
+| `replay.py` | Intraday time machine: the scan at a chosen time, and each plan's outcome afterwards |
+| `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
-| `universe.py` | Loads the stock lists from `data/`; index tickers |
+| `universe.py` | Loads the stock lists and company names from `data/`; index tickers; Chart tab index names (`CHART_INDICES`) |
 | `data/*.csv` | NSE's official Nifty 50 / Next 50 / 500 member files |
 | `market_calendar.py` | NSE trading holidays |
 | `static/` | Frontend (`index.html`, `app.js`, `style.css`, `login.html`, `quotes.js`) |
@@ -267,6 +284,9 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | **Groww offline** | Hover over the chip for the error. Check the TOTP token and secret, and that the subscription is active. Groww logins are limited to 150 a day; after a failure the app waits 10 minutes before retrying. |
 | `/api/feed` error "Non-base32 digit found" or "isn't a valid TOTP secret" | The wrong value is in `GROWW_TOTP_SECRET`. It must be the short secret, not the `eyJ…` token. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
+| Chart tab: nothing opens after entering a symbol | Chrome blocked the new tab. Click the pop-up icon at the right of the address bar and allow pop-ups for the site (or it opens in the same tab). |
+| Chart tab: "No chart found for …" | The symbol isn't known: pick one from the suggestions (NSE symbol, e.g. `M&M`, `BAJAJ-AUTO`) or an index name (`NIFTY`, `BANKNIFTY`, `SENSEX`). |
+| Run SMC: "Not enough candles on this timeframe" | The engine needs at least 120 candles. Switch to a shorter timeframe (e.g. 15m or 1D). |
 | Chart is empty, or shows a red "Chart error" | Hard-refresh (Cmd + Shift + R). If it persists, open `/api/debug/chart/<SYMBOL>?tf=5m`: `bad_values` should be 0 and `sorted` true. |
 | A stock is listed under "left out, data not updating" | Its latest candle is older than the other stocks', so it was left out rather than shown with old prices. Usually a renamed or suspended symbol: replace the files in `data/` with NSE's latest. |
 | A stock is listed under "no data" | Its symbol may be outdated (e.g. after a rename): replace the files in `data/` with NSE's latest. |

@@ -11,7 +11,7 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 const state = {
-  mode: "intraday", universe: "nifty50", data: null,
+  mode: "intraday", universe: "nifty50", data: null, replay: null, oc: "all",
   q: "", sig: "all", tags: new Set(), sort: { key: "score", dir: -1 },
   timer: null, chart: null, deepDone: false,
 };
@@ -114,10 +114,14 @@ async function load(force = false, quiet = false) {
     $("#loading").hidden = false;
   }
   try {
-    const r = await fetch(`/api/scan/${state.mode}?universe=${state.universe}${force ? "&force=1" : ""}`);
+    const rp = state.mode === "intraday" && state.replay;
+    const r = await fetch(rp
+      ? `/api/replay?universe=${state.universe}&time=${rp.time}${rp.date ? `&date=${rp.date}` : ""}`
+      : `/api/scan/${state.mode}?universe=${state.universe}${force ? "&force=1" : ""}`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const d = await r.json();
-    if (d.mode !== state.mode || d.universe !== state.universe) return; // changed mid-request
+    if (d.mode !== state.mode || d.universe !== state.universe || !!d.replay !== !!(state.mode === "intraday" && state.replay)) return; // changed mid-request
+    if (d.replay) state.replay = { date: d.replay.date, time: d.replay.time };
     state.data = d;
     renderAll();
     // Server answered with the previous result and is refreshing in the background: fetch again shortly.
@@ -142,8 +146,10 @@ function renderAll() {
   renderPicks(d.results);
   renderChips(d.results);
   renderTable();
+  renderTm(d);
   const t = new Date(d.updated);
-  $("#foot").textContent = `${d.universe_name} · ${d.results.length} stocks scanned in ${d.elapsed}s · updated ${t.toLocaleTimeString("en-IN")}` +
+  $("#foot").textContent = (d.replay ? `Time machine: ${DAY_FMT(d.replay.date)} at ${d.replay.time} · ` : "") +
+    `${d.universe_name} · ${d.results.length} stocks scanned in ${d.elapsed}s · updated ${t.toLocaleTimeString("en-IN")}` +
     (d.failed.length ? ` · no data: ${d.failed.join(", ")}` : "") +
     (d.outdated && d.outdated.length ? ` · left out, data not updating: ${d.outdated.join(", ")}` : "") +
     (d.provisional ? " · market open: swing signals use today's unfinished candle and can change by the close" : "") +
@@ -239,14 +245,87 @@ function renderChips(rs) {
     `<button class="chip ${tagCls(t)} ${state.tags.has(t) ? "on" : ""}" data-t="${t}">${t}<b>${n}</b></button>`).join("");
 }
 
+// ---------- intraday time machine ----------
+// state.replay = { date, time } shows the intraday scan as it was then (only candles finished by that time),
+// plus what happened afterwards to each trade plan.
+const OUT_TXT = { target: "Target hit", stop: "Stop hit", open: "Open", closed: "Closed" };
+const outVal = (x) => (x.outcome ? (x.outcome.pnl ?? x.outcome.move) : null);
+function outcomeCell(x) {
+  const o = x.outcome;
+  if (!o) return "—";
+  if (!o.status) return o.move == null ? `<span class="muted">No candles after</span>` : `<span class="muted">No plan · moved</span> <span class="${cls(o.move)}">${pct(o.move)}</span>`;
+  const icon = { target: "✓", stop: "✕", open: "•", closed: "■" }[o.status];
+  return `<span class="oc ${o.status}" title="Best ${pct(o.best)} / worst ${pct(o.worst)} along the way">${icon} ${OUT_TXT[o.status]}${o.at ? ` <small>${o.at}</small>` : ""}</span>
+    <span class="${cls(o.pnl)} oc-p">${pct(o.pnl)}</span>`;
+}
+const OUTCOME_COL = { k: "outcome", t: "Outcome", n: 1, v: outVal, r: outcomeCell, cls: "occell" };
+const colsFor = () => (state.mode === "intraday" && state.data && state.data.replay ? [...COLS.intraday, OUTCOME_COL] : COLS[state.mode]);
+const DAY_FMT = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+
+function renderTm(d) {
+  const r = d && d.replay;
+  $("#tmLive").classList.toggle("on", !r);
+  $("#tmQuick").innerHTML = ["09:20", "09:30", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00"]
+    .map((t) => `<button class="chip ${r && r.time === t ? "on" : ""}" data-t="${t}">${t}</button>`).join("");
+  if (r) {
+    $("#tmDate").innerHTML = r.days.map((x) => `<option value="${x}">${DAY_FMT(x)}</option>`).join("");
+    $("#tmDate").value = r.date;
+    $("#tmTime").innerHTML = r.times.map((x) => `<option value="${x}">${x}</option>`).join("");
+    $("#tmTime").value = r.time;
+  } else if (!$("#tmTime").options.length) {
+    $("#tmDate").innerHTML = `<option value="">Pick a day</option>`;
+    $("#tmTime").innerHTML = `<option value="">Pick a time</option>`;
+  }
+  const s = r && r.summary;
+  $("#tmSum").hidden = !r;
+  if (!r) return;
+  const oc = (k, n, c, label) => `<button class="tm-s ${state.oc === k ? "on" : ""} ${c}" data-oc="${k}"><b>${n}</b><span>${label}</span></button>`;
+  $("#tmSum").innerHTML = r.future
+    ? `<p class="muted">That time hasn't come yet today: showing the scan with the candles so far, and no outcomes.</p>`
+    : `<div class="tm-head">Scan as at <b>${r.time}</b> on <b>${DAY_FMT(r.date)}</b> · outcome ${r.live_day ? "so far (market open)" : "by the close"}</div>
+       <div class="tm-stats">
+         ${oc("all", s.signals, "", "Trade plans")}
+         ${oc("target", s.target, "up", "Target hit")}
+         ${oc("stop", s.stop, "down", "Stop hit")}
+         ${oc("open", s.open, "", r.live_day ? "Still open" : "Closed, no hit")}
+         <div class="tm-s"><b class="${s.win_rate >= 50 ? "up" : s.win_rate != null ? "down" : ""}">${s.win_rate == null ? "—" : s.win_rate + "%"}</b><span>Win rate (target vs stop)</span></div>
+         <div class="tm-s"><b class="${cls(s.avg_pnl)}">${pct(s.avg_pnl)}</b><span>Average result</span></div>
+         <div class="tm-s"><b class="${cls(s.strong_avg_pnl)}">${pct(s.strong_avg_pnl)}</b><span>Average, Strong signals (${s.strong})</span></div>
+       </div>
+       <p class="tm-note">Each stock is scanned with only the candles finished by ${r.time}; then the candles after that show whether its plan hit the target or the stop first (a candle touching both counts as a stop). Click a number to filter.</p>`;
+}
+
+function setReplay(date, time) {
+  state.replay = time ? { date: date || (state.replay && state.replay.date) || "", time } : null;
+  state.oc = "all";
+  const u = new URL(location.href);
+  if (state.replay) { u.searchParams.set("at", state.replay.time); if (state.replay.date) u.searchParams.set("date", state.replay.date); }
+  else { u.searchParams.delete("at"); u.searchParams.delete("date"); }
+  history.replaceState(null, "", u);
+  load();
+}
+
+function bindTm() {
+  $("#tmLive").addEventListener("click", () => setReplay(null, null));
+  $("#tmQuick").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) setReplay(null, b.dataset.t); });
+  $("#tmTime").addEventListener("change", (e) => e.target.value && setReplay($("#tmDate").value, e.target.value));
+  $("#tmDate").addEventListener("change", (e) => e.target.value && setReplay(e.target.value, $("#tmTime").value || "09:20"));
+  $("#tmSum").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-oc]"); if (!b) return;
+    state.oc = state.oc === b.dataset.oc ? "all" : b.dataset.oc;
+    renderTm(state.data); renderTable();
+  });
+}
+
 function filtered() {
   const q = state.q.trim().toUpperCase();
-  const col = COLS[state.mode].find((c) => c.k === state.sort.key);
+  const col = colsFor().find((c) => c.k === state.sort.key);
   const val = col && col.v ? col.v : (x) => x[state.sort.key];
   return state.data.results
     .filter((x) => !q || x.symbol.includes(q))
     .filter((x) => ({ all: true, bull: x.signal.includes("Buy"), bear: x.signal.includes("Sell"), strong: x.signal.startsWith("Strong") })[state.sig])
     .filter((x) => [...state.tags].every((t) => x.tags.includes(t)))
+    .filter((x) => !state.data.replay || state.oc === "all" || (x.outcome && (state.oc === "open" ? ["open", "closed"].includes(x.outcome.status) : x.outcome.status === state.oc)))
     .sort((a, b) => {
       const va = val(a), vb = val(b);
       if (va == null) return 1; if (vb == null) return -1;
@@ -258,7 +337,7 @@ function filtered() {
 
 function renderTable() {
   if (!state.data) return;
-  const cols = COLS[state.mode];
+  const cols = colsFor();
   $("#thead").innerHTML = `<tr>${cols.map((c) =>
     `<th data-k="${c.k}" class="${c.n ? "n" : ""} ${state.sort.key === c.k ? "sorted" + (state.sort.dir > 0 ? " asc" : "") : ""}">${c.t}</th>`).join("")}</tr>`;
   const rows = filtered();
@@ -289,6 +368,7 @@ function openDrawer(sym) {
        <div class="box tg"><div class="k">Target</div><div class="v up">${fmt(x.target)}</div></div>
        <div class="rr"><div class="rr-bar"><i></i><i></i></div>
          <div class="rr-l"><span class="down">Risk ₹${fmt(risk)} (${(risk / x.entry * 100).toFixed(2)}%)</span><span class="up">Reward ₹${fmt(risk * 2)}</span></div></div>
+       ${x.outcome && x.outcome.status ? `<p class="note oc-note">Time machine (${state.data.replay.time}): ${outcomeCell(x)} · best ${pct(x.outcome.best)}, worst ${pct(x.outcome.worst)} along the way</p>` : ""}
        <p class="note">${{ intraday: "Stop is set from the Supertrend line and ATR.", swing: "Stop is set from the 10-day swing low/high, kept within 1–3× ATR.", smc: "Stop is just beyond the nearest order block (or the last swing), kept within 0.5–3× ATR." }[state.mode]}</p>`
     : `<p class="note">No clear direction, so there is no trade plan.</p>`;
   $("#dTags").innerHTML = x.tags.length ? x.tags.map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("") : `<span class="muted">None</span>`;
@@ -954,6 +1034,7 @@ function setMode(mode) {
   const isMagic = mode === "magic", isChart = mode === "chart", noScan = isMagic || isChart;
   $("#magic").hidden = !isMagic;
   $("#chartTab").hidden = !isChart;
+  $("#tm").hidden = mode !== "intraday";
   $("#stats").hidden = noScan;
   $(".board").hidden = noScan;
   $("#universeWrap").hidden = noScan;
@@ -990,7 +1071,7 @@ function bind() {
   });
   $("#thead").addEventListener("click", (e) => {
     const th = e.target.closest("th"); if (!th) return;
-    const col = COLS[state.mode].find((c) => c.k === th.dataset.k);
+    const col = colsFor().find((c) => c.k === th.dataset.k);
     if (!col || col.nosort) return;
     state.sort = state.sort.key === col.k ? { key: col.k, dir: -state.sort.dir } : { key: col.k, dir: col.k === "symbol" ? 1 : -1 };
     renderTable();
@@ -1043,6 +1124,7 @@ async function init() {
   const p = new URLSearchParams(location.search);
   setMode(["swing", "magic", "smc", "chart"].includes(p.get("mode")) ? p.get("mode") : "intraday");
   if (state.mode === "chart") ctInit(p);
+  if (state.mode === "intraday" && p.get("at")) state.replay = { date: p.get("date") || "", time: p.get("at") };
   if (p.get("index")) mg.sel = p.get("index").toUpperCase();
   if (p.get("view") === "index") {
     mg.view = "index";
@@ -1064,6 +1146,7 @@ async function init() {
   } catch {}
   bind();
   bindChartTab();
+  bindTm();
   setAuto();
   load();
   feedStatus();

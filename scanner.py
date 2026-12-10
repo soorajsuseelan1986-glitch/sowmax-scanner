@@ -397,6 +397,7 @@ CACHE_TTL = {"intraday": 60, "swing": 900, "smc": 120}
 MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600, "smc": 30 * 60}  # older than this -> make the user wait for fresh data
 BIG_UNIVERSE, BIG_TTL_FACTOR = 150, 5  # e.g. Nifty 500: refresh 5x less often so it doesn't hog the server
 _refreshing = set()
+_raw_cache = {}  # (mode, universe) -> (time, {ticker: candles}) from the last scan
 CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", scan_swing_one),
           "smc": ("60d", "15m", scan_smc_one)}
 
@@ -441,6 +442,8 @@ def _compute_scan(mode, universe, key):
     tickers = [s + ".NS" for s in symbols]
     t0 = time.time()
     data = _download(tickers, period, interval)
+    with _lock:
+        _raw_cache[key] = (time.time(), data)  # the intraday "time machine" reuses these candles
     # A symbol whose last candle is older than everyone else's has stopped updating (renamed,
     # suspended, bad feed). Leave it out rather than show old prices as if they were current.
     latest = max((df.index[-1].date() for df in data.values() if df is not None and len(df)), default=None)

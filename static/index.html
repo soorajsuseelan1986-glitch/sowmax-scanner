@@ -102,6 +102,22 @@
       </div>
     </section>
 
+    <section class="tm" id="tm" hidden>
+      <div class="tm-row">
+        <div class="tm-title">
+          <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 9v4l3 2M9 2h6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+          <b>Time machine</b><span class="muted">See the scan at any time of day, and what happened next</span>
+        </div>
+        <div class="tm-ctrl">
+          <button class="chip tm-live on" id="tmLive">● Live</button>
+          <div class="select"><select id="tmDate" aria-label="Day"></select><svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+          <div class="select"><select id="tmTime" aria-label="Time"></select><svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+        </div>
+      </div>
+      <div class="tm-quick" id="tmQuick"></div>
+      <div class="tm-sum" id="tmSum" hidden></div>
+    </section>
+
     <section class="stats" id="stats"></section>
 
     <section class="picks-wrap" id="picksWrap" hidden>

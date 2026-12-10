@@ -160,6 +160,22 @@ def scan(mode):
     return jsonify(run_scan(mode, universe, force=request.args.get("force") == "1"))
 
 
+@app.get("/api/replay")
+def replay_scan():
+    """Intraday time machine: the intraday scan as it was at ?date=YYYY-MM-DD&time=HH:MM, with outcomes."""
+    import replay
+    universe = request.args.get("universe", "nifty50")
+    if universe not in UNIVERSES:
+        abort(400, "unknown universe")
+    try:
+        d = replay.replay(universe, request.args.get("date"), request.args.get("time", "09:20"))
+    except ValueError:
+        abort(400, "bad date or time")
+    if not d:
+        abort(503)
+    return jsonify(d)
+
+
 @app.get("/api/debug/chart/<path:symbol>")
 def chart_debug(symbol):
     """What the server got for a chart: counts, ordering, gaps, sample rows (no secrets)."""
