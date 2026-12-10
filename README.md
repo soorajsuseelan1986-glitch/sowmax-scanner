@@ -63,6 +63,17 @@ Never put these values in the code: the GitHub repo is public. After changing th
 - The sign-in page shows a random trading quote (see [Quotes](#quotes)); it's the only file served before sign-in
   besides the page itself and its stylesheet.
 
+## "Scanning…" pop-up
+When a scan (Intraday, Swing, SMC, or the time machine's first download) makes you wait more than a second, a
+pop-up says **"Scanning is in progress"** with what's being scanned, a progress bar, the **time remaining**, the time
+elapsed, the stock count, and **when the next auto-refresh happens** (or that auto-refresh is off). **Keep browsing**
+hides it; the scan carries on.
+- Time remaining comes from how long the last scan of the same tab and list took (the first time: about 0.18 s per
+  stock + 2 s). With Groww the stock counter moves live (e.g. 120 / 500) and the estimate follows it; Yahoo downloads
+  everything in one go, so the bar follows the time estimate.
+- If another scan is already running (one at a time), it says **"Waiting for another scan to finish"** and names it.
+- Progress as data: `/api/progress?mode=intraday&universe=nifty500`.
+
 ## Market holidays
 NSE trading holidays are in [`market_calendar.py`](market_calendar.py) (from NSE circular NSE/FAOP/71777 for 2026).
 On a holiday the top bar shows **Market holiday**, and without Groww, a Magic Indicator expiry that falls on a holiday

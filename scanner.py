@@ -82,11 +82,11 @@ _yf_lock = threading.RLock()  # yfinance downloads are not thread-safe; run them
 _scan_lock = threading.RLock()  # one scan computation at a time (charts don't wait for this)
 
 
-def _download(tickers, period, interval):
+def _download(tickers, period, interval, on_done=None):
     feed = feeds.active()  # Groww when connected (thread-safe, rate-limited); Yahoo otherwise or if it fails
     if feed:
         try:
-            data = feed.download(tickers, period, interval)
+            data = feed.download(tickers, period, interval, on_done) if on_done else feed.download(tickers, period, interval)
             if data:
                 return data
         except Exception as e:
@@ -402,6 +402,62 @@ CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", sca
           "smc": ("60d", "15m", scan_smc_one)}
 
 
+# Scan progress for the "scanning…" pop-up: key -> {state, since, done, total, expected, phase}
+_progress = {}
+_last_elapsed = {}  # key -> seconds the last scan took, for the time-remaining estimate
+SEC_PER_STOCK = {"intraday": 0.18, "swing": 0.18, "smc": 0.16}
+
+
+def _expected(mode, universe):
+    key = (mode, universe)
+    return _last_elapsed.get(key) or round(2 + len(UNIVERSES[universe]["symbols"]) * SEC_PER_STOCK.get(mode, 0.18), 1)
+
+
+def progress(mode, universe):
+    """What the pop-up shows while a scan of (mode, universe) is being computed."""
+    key = (mode, universe)
+    with _lock:
+        p = dict(_progress.get(key) or {})
+        busy = [f"{m} · {UNIVERSES[u]['name']}" for (m, u), q in _progress.items() if q.get("state") == "running" and (m, u) != key]
+    if not p:
+        return {"state": "idle"}
+    now = time.time()
+    p["elapsed"] = round(now - p["since"], 1)
+    if p["state"] == "running":
+        by_time = p["expected"] - (now - p["started"])
+        if p.get("done") and p.get("phase") == "download":  # live count from Groww: extrapolate
+            rate = (now - p["started"]) / p["done"]
+            by_count = rate * (p["total"] - p["done"]) + 1.5
+            p["remaining"] = round(max(0, min(by_count, max(by_time, by_count * 0.5))), 0)
+        else:
+            p["remaining"] = round(max(0, by_time), 0)
+    else:
+        p["remaining"] = None
+        p["busy_with"] = busy
+    return p
+
+
+def tracked_download(key, tickers, period, interval):
+    """_download that reports progress under key = (mode, universe) for the pop-up."""
+    mode, universe = key
+    t0 = time.time()
+    with _lock:
+        prev = _progress.get(key) or {}
+        _progress[key] = {"state": "running", "since": prev.get("since", t0), "started": t0, "done": 0,
+                          "total": len(tickers), "expected": _expected(mode, universe), "phase": "download"}
+
+    def tick():
+        with _lock:
+            if key in _progress:
+                _progress[key]["done"] += 1
+
+    data = _download(tickers, period, interval, on_done=tick)
+    with _lock:
+        if key in _progress:
+            _progress[key].update(phase="analyse", done=len(tickers))
+    return data
+
+
 def run_scan(mode, universe="nifty50", force=False):
     key = (mode, universe)
     with _lock:
@@ -417,15 +473,31 @@ def run_scan(mode, universe="nifty50", force=False):
                     threading.Thread(target=_bg_refresh, args=(mode, universe, key), daemon=True).start()
                 return {**hit["data"], "stale": True}
 
-    with _scan_lock:  # one scan at a time; a request that waited gets the fresh cached result
+    with _lock:
+        if _progress.get(key, {}).get("state") != "running":
+            _progress[key] = {"state": "waiting", "since": time.time(), "done": 0,
+                              "total": len(UNIVERSES[universe]["symbols"]), "expected": _expected(mode, universe)}
+    try:
+        with _scan_lock:  # one scan at a time; a request that waited gets the fresh cached result
+            with _lock:
+                hit = _cache.get(key)
+                if hit and time.time() - hit["ts"] < 5:
+                    return hit["data"]
+            return _compute_scan(mode, universe, key)
+    finally:
         with _lock:
-            hit = _cache.get(key)
-            if hit and time.time() - hit["ts"] < 5:
-                return hit["data"]
-        return _compute_scan(mode, universe, key)
+            _progress.pop(key, None)
 
 
 def _bg_refresh(mode, universe, key):
+    try:
+        _bg_compute(mode, universe, key)
+    finally:
+        with _lock:
+            _progress.pop(key, None)
+
+
+def _bg_compute(mode, universe, key):
     try:
         with _scan_lock:
             _compute_scan(mode, universe, key)
@@ -441,7 +513,7 @@ def _compute_scan(mode, universe, key):
     symbols = UNIVERSES[universe]["symbols"]
     tickers = [s + ".NS" for s in symbols]
     t0 = time.time()
-    data = _download(tickers, period, interval)
+    data = tracked_download(key, tickers, period, interval)
     with _lock:
         _raw_cache[key] = (time.time(), data)  # the intraday "time machine" reuses these candles
     # A symbol whose last candle is older than everyone else's has stopped updating (renamed,
@@ -481,6 +553,7 @@ def _compute_scan(mode, universe, key):
     }
     with _lock:
         _cache[key] = {"ts": time.time(), "data": payload}
+        _last_elapsed[key] = round(time.time() - t0, 1)
     return payload
 
 

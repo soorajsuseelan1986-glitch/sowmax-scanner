@@ -237,8 +237,9 @@ def candles(groww_symbol, interval, days, segment="CASH"):
     return _frame(rows, daily, groww_symbol)
 
 
-def download(tickers, period, interval):
-    """Same contract as scanner._download: {ticker: DataFrame}; missing tickers are left out."""
+def download(tickers, period, interval, on_done=None):
+    """Same contract as scanner._download: {ticker: DataFrame}; missing tickers are left out.
+    on_done() is called once per ticker as it finishes (for the scan progress pop-up)."""
     gint = INTERVALS[interval]
     days = PERIOD_DAYS.get(period, 365)
 
@@ -259,6 +260,8 @@ def download(tickers, period, interval):
     # parallel: the per-second rate limit is enforced in the request helper, so this just hides network latency
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(tickers)))) as ex:
         for t, df in ex.map(one, tickers):
+            if on_done:
+                on_done()
             if df is None or df.empty:
                 continue
             if interval == "1wk":

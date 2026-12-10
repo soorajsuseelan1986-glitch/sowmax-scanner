@@ -40,7 +40,11 @@ def _candles(universe):
     if hit and time.time() - hit[0] < 90:
         return hit[1]
     tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]]
-    data = scanner._download(tickers, "5d", "5m")
+    try:
+        data = scanner.tracked_download(key, tickers, "5d", "5m")  # shows in the "scanning…" pop-up
+    finally:
+        with _lock:
+            scanner._progress.pop(key, None)
     with _lock:
         _raw_cache[key] = (time.time(), data)
     return data

@@ -160,6 +160,15 @@ def scan(mode):
     return jsonify(run_scan(mode, universe, force=request.args.get("force") == "1"))
 
 
+@app.get("/api/progress")
+def scan_progress():
+    """Progress of a scan being computed, for the "scanning…" pop-up."""
+    mode, universe = request.args.get("mode", "intraday"), request.args.get("universe", "nifty50")
+    if mode not in ("intraday", "swing", "smc") or universe not in UNIVERSES:
+        abort(400)
+    return jsonify(scanner.progress(mode, universe))
+
+
 @app.get("/api/replay")
 def replay_scan():
     """Intraday time machine: the intraday scan as it was at ?date=YYYY-MM-DD&time=HH:MM, with outcomes."""

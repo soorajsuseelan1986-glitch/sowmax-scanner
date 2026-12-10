@@ -332,6 +332,22 @@
     </div>
   </aside>
 
+  <div class="scan-modal" id="scanModal" hidden role="dialog" aria-modal="true" aria-labelledby="smTitle">
+    <div class="sm-card">
+      <div class="sm-ring"><div class="spinner"></div></div>
+      <h3 id="smTitle">Scanning is in progress</h3>
+      <p class="sm-sub" id="smSub">Please wait…</p>
+      <div class="sm-bar"><i id="smFill"></i></div>
+      <div class="sm-grid">
+        <div><small>Time remaining</small><b id="smLeft">—</b></div>
+        <div><small>Elapsed</small><b id="smEl">0s</b></div>
+        <div><small>Stocks</small><b id="smCount">—</b></div>
+      </div>
+      <p class="sm-next" id="smNext"></p>
+      <button class="btn" id="smHide" type="button">Keep browsing</button>
+    </div>
+  </div>
+
   <script src="quotes.js"></script>
   <script src="app.js"></script>
 </body>

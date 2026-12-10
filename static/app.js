@@ -98,6 +98,63 @@ function tagsCell(x) {
   return `<div class="tags">${x.tags.map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("")}</div>`;
 }
 
+// ---------- "scanning…" pop-up ----------
+// Shown when a scan makes you wait more than a second: what's scanning, progress, time left, next auto-refresh.
+const sm = { timer: null, poll: null, hidden: false, t0: 0, key: null };
+const MODE_TXT = { intraday: "Intraday", swing: "Swing", smc: "SMC" };
+const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)}s`);
+
+function nextRefreshText() {
+  if (!$("#auto").checked || !state.autoSec) return "Auto-refresh is off. Turn on <b>Auto</b> to keep the results fresh by themselves.";
+  const period = state.autoSec * 1000, n = Math.ceil((Date.now() - state.autoStart) / period) || 1;
+  const at = new Date(state.autoStart + n * period);
+  return `Next auto-refresh at <b>${at.toLocaleTimeString("en-IN", { hour12: false })}</b> (every ${dur(state.autoSec)})`;
+}
+
+function scanModalStart(mode, label) {
+  scanModalStop();
+  sm.hidden = false; sm.t0 = Date.now(); sm.key = { mode, universe: state.universe };
+  $("#smTitle").textContent = "Scanning is in progress";
+  $("#smSub").textContent = `${label} · ${$("#universe").selectedOptions[0] ? $("#universe").selectedOptions[0].textContent : state.universe}. Please wait…`;
+  $("#smFill").style.width = "3%";
+  $("#smLeft").textContent = "estimating…"; $("#smEl").textContent = "0s"; $("#smCount").textContent = "—";
+  $("#smNext").innerHTML = nextRefreshText();
+  sm.timer = setTimeout(() => {          // only if it takes longer than a second
+    if (sm.hidden) return;
+    $("#scanModal").hidden = false;
+    scanModalPoll();
+    sm.poll = setInterval(scanModalPoll, 1000);
+  }, 1000);
+}
+
+async function scanModalPoll() {
+  if (!sm.key) return;
+  $("#smEl").textContent = dur((Date.now() - sm.t0) / 1000);
+  $("#smNext").innerHTML = nextRefreshText();
+  let p;
+  try { p = await (await fetch(`/api/progress?mode=${sm.key.mode}&universe=${sm.key.universe}`)).json(); } catch { return; }
+  if (!sm.key || $("#scanModal").hidden) return;
+  if (p.state === "waiting") {
+    $("#smTitle").textContent = "Waiting for another scan to finish";
+    $("#smSub").textContent = p.busy_with && p.busy_with.length ? `The server is busy with: ${p.busy_with.join(", ")}. Yours starts right after.` : "Your scan starts in a moment…";
+    $("#smLeft").textContent = "queued"; $("#smCount").textContent = `0 / ${p.total}`;
+    return;
+  }
+  if (p.state !== "running") return;
+  $("#smTitle").textContent = "Scanning is in progress";
+  const frac = p.phase === "analyse" ? 0.96 : p.done ? p.done / p.total * 0.9 : Math.min(0.9, (p.elapsed / Math.max(p.expected, 1)) * 0.9);
+  $("#smFill").style.width = `${Math.max(3, frac * 100)}%`;
+  $("#smLeft").textContent = p.phase === "analyse" ? "finishing…" : p.remaining > 0 ? `about ${dur(p.remaining)}` : "almost done…";
+  $("#smCount").textContent = p.done ? `${p.done} / ${p.total}` : `${p.total} stocks`;
+  $("#smSub").textContent = p.phase === "analyse" ? "Data downloaded. Working out signals…" : `Downloading candles${p.done ? "" : " (estimated from the last scan's time)"}…`;
+}
+
+function scanModalStop() {
+  clearTimeout(sm.timer); clearInterval(sm.poll);
+  sm.timer = sm.poll = null; sm.key = null;
+  $("#scanModal").hidden = true;
+}
+
 // ---------- data ----------
 let staleTimer = null, stalePolls = 0;
 const FEED_TXT = { groww: "Groww" };
@@ -112,6 +169,8 @@ async function load(force = false, quiet = false) {
     btn.disabled = true;
     btn.querySelector("span").textContent = "Scanning…";
     $("#loading").hidden = false;
+    const rpl = state.mode === "intraday" && state.replay;
+    scanModalStart(state.mode, rpl ? `Time machine ${rpl.time}` : `${MODE_TXT[state.mode]} scan`);
   }
   try {
     const rp = state.mode === "intraday" && state.replay;
@@ -135,6 +194,7 @@ async function load(force = false, quiet = false) {
       btn.disabled = false;
       btn.querySelector("span").textContent = "Scan now";
       $("#loading").hidden = true;
+      scanModalStop();
     }
   }
 }
@@ -1061,6 +1121,7 @@ function setAuto() {
   clearInterval(state.timer);
   const sec = { swing: 900, smc: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
   $("#autoLbl").textContent = `Auto ${sec < 120 ? sec + "s" : sec / 60 + "m"}`;
+  state.autoSec = sec; state.autoStart = Date.now();  // for "next auto-refresh at …" in the pop-up
   if ($("#auto").checked) state.timer = setInterval(() => (state.mode === "chart" ? loadChartTab(true) : load()), sec * 1000);
 }
 
@@ -1202,6 +1263,7 @@ async function init() {
   bind();
   bindChartTab();
   bindTm();
+  $("#smHide").addEventListener("click", () => { sm.hidden = true; scanModalStop(); });
   setAuto();
   load();
   feedStatus();
