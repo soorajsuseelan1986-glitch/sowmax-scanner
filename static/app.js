@@ -147,6 +147,7 @@ function renderAll() {
   renderChips(d.results);
   renderTable();
   renderTm(d);
+  renderOutlook(d);
   const t = new Date(d.updated);
   $("#foot").textContent = (d.replay ? `Time machine: ${DAY_FMT(d.replay.date)} at ${d.replay.time} · ` : "") +
     `${d.universe_name} · ${d.results.length} stocks scanned in ${d.elapsed}s · updated ${t.toLocaleTimeString("en-IN")}` +
@@ -320,6 +321,32 @@ function renderTm(d) {
          <div class="tm-s"><b class="${cls(s.strong_avg_pnl)}">${pct(s.strong_avg_pnl)}</b><span>Average, Strong signals (${s.strong})</span></div>
        </div>
        <p class="tm-note">Each stock is scanned with only the candles finished by ${r.time}; then the candles after that show whether its plan hit the target or the stop first (a candle touching both counts as a stop). Click a number to filter.</p>`;
+}
+
+// Market outlook card (Intraday tab): likely Up / Sideways / Down, with the reasons; in the time machine also
+// whether NIFTY really went that way afterwards.
+function renderOutlook(d) {
+  const o = d && d.outlook, box = $("#outlook");
+  box.hidden = state.mode !== "intraday" || !o;
+  if (box.hidden) return;
+  const V = { Up: ["up", "▲", "Likely to go UP"], Down: ["down", "▼", "Likely to go DOWN"], Sideways: ["side", "◆", "Likely SIDEWAYS"] }[o.view];
+  const pos = (o.score + 100) / 2;
+  const when = d.replay ? `as at ${d.replay.time} on ${DAY_FMT(d.replay.date)}` : "now";
+  const ck = o.check;
+  box.innerHTML = `
+    <div class="ol-main ${V[0]}">
+      <div class="ol-k">Market outlook <span class="muted">· ${when}</span></div>
+      <div class="ol-view"><span class="ol-ic">${V[1]}</span>${V[2]}</div>
+      <div class="ol-sub">Score <b>${o.score > 0 ? "+" : ""}${o.score}</b> · strength ${o.strength}%${o.nifty ? ` · NIFTY ${fmt(o.nifty)} <span class="${cls(o.nifty_chg)}">${pct(o.nifty_chg)}</span>` : ""}${o.weak_trend ? ` · <span class="muted">weak trend (ADX &lt; 18)</span>` : ""}</div>
+      <div class="ol-bar"><i style="left:${pos}%"></i></div>
+      <div class="ol-scale"><span>Down</span><span>Sideways</span><span>Up</span></div>
+    </div>
+    <ul class="ol-why">${o.reasons.map((r) => `<li><span class="ol-dot ${r.lean}">${r.lean === "up" ? "▲" : r.lean === "down" ? "▼" : "–"}</span>
+      <span class="l">${r.k}</span><span class="dt">${r.detail}</span></li>`).join("")}</ul>
+    ${ck ? `<div class="ol-check ${ck.correct ? "ok" : "bad"}"><b>${ck.correct ? "✓ Outlook was right" : "✗ Outlook was wrong"}</b>
+      <span>After ${d.replay.time}, NIFTY went <b>${ck.actual.toUpperCase()}</b>: <span class="${cls(ck.pts)}">${ck.pts > 0 ? "+" : ""}${fmt(ck.pts)} pts (${pct(ck.move)})</span> by ${ck.until}
+      · high ${ck.high_pts > 0 ? "+" : ""}${fmt(ck.high_pts)} / low ${fmt(ck.low_pts)} pts</span></div>` : ""}
+    <p class="ol-note">A reading of the current trend from fixed rules (NIFTY and BANK NIFTY 5-min trend, signal breadth, advance/decline, India VIX), not a forecast. Trends often continue but can reverse; use the time machine to see how it has done.</p>`;
 }
 
 function setReplay(date, time) {
@@ -1062,6 +1089,7 @@ function setMode(mode) {
   $("#magic").hidden = !isMagic;
   $("#chartTab").hidden = !isChart;
   $("#tm").hidden = mode !== "intraday";
+  if (mode !== "intraday") $("#outlook").hidden = true;
   $("#stats").hidden = noScan;
   $(".board").hidden = noScan;
   $("#universeWrap").hidden = noScan;

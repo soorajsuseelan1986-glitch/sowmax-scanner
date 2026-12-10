@@ -461,7 +461,15 @@ def _compute_scan(mode, universe, key):
         (results.append(r) if r else failed.append(s))
 
     status, label = market_status()
+    look = None
+    if mode == "intraday":
+        try:
+            import outlook
+            look = outlook.compute(results)
+        except Exception as e:  # the scan must not fail because of the outlook
+            print("outlook failed:", e)
     payload = {
+        "outlook": look,
         "mode": mode, "universe": universe, "universe_name": UNIVERSES[universe]["name"],
         "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "elapsed": round(time.time() - t0, 1), "source": data_source(),

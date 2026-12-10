@@ -120,6 +120,25 @@ Setups it tags: ORB Breakout/Breakdown, PDH/PDL break, Supertrend flip, EMA cros
 (relative volume vs. the same time on previous days), Open = Low / Open = High, Gap up/down.
 Stop = Supertrend/ATR. Target = 2× risk (2R).
 
+### Market outlook (Intraday tab)
+A card above the intraday results says whether the market is **likely to go UP, SIDEWAYS or DOWN**, with a
+score from −100 to +100, a strength, and the reasons. It's a reading of the **current trend** from fixed rules
+([`outlook.py`](outlook.py)), **not a forecast**:
+
+| Input | Weight |
+|---|---|
+| NIFTY 5-min Magic score (Supertrend, EMA 9/21, MACD, ADX/DI, RSI) | 35% |
+| Signal breadth: bullish vs bearish stocks in the scan | 25% |
+| BANK NIFTY 5-min Magic score | 15% |
+| Advance / decline: stocks up vs down on the day | 15% |
+| India VIX today (rising = against, falling = for) | 10% |
+
+Score ≥ +25 → **Up**, ≤ −25 → **Down**, otherwise **Sideways**; a weak NIFTY trend (ADX < 18) with a score under 45
+also reads as Sideways. In the **time machine** the outlook is made with only the candles finished by the chosen time,
+then checked against what NIFTY did next (more than ±0.2% = up/down): **✓ right** or **✗ wrong**, with the points moved.
+Over the 12 checks we ran when it was built (09:20, 10:30 and 13:00 on 4 days) it matched 5 times (chance is about 4):
+trends often continue, but reverse too.
+
 ### Time machine (intraday replay)
 The intraday list changes through the day. The **Time machine** bar above the Intraday results shows it as it was
 at any time, and what happened next:
@@ -233,6 +252,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 |---|---|
 | `app.py` | Flask server: routes, login and lockout, data-feed status, chart / SMC / symbol APIs, warm-up |
 | `scanner.py` | Indicators, scan runner and caches, chart data, `smc_report()` for the Chart tab, `_download()` (all candle fetching) |
+| `outlook.py` | Market outlook (likely up / sideways / down) for the Intraday tab and the time machine |
 | `replay.py` | Intraday time machine: the scan at a chosen time, and each plan's outcome afterwards |
 | `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |

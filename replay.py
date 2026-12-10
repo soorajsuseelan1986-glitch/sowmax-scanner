@@ -140,7 +140,14 @@ def replay(universe="nifty50", day=None, at="09:20"):
         "strong_avg_pnl": _r(sum(r["outcome"]["pnl"] for r in strong) / len(strong)) if strong else None,
     }
     status, label = scanner.market_status()
+    try:
+        import outlook
+        look = outlook.compute(results, day, cutoff)
+    except Exception as e:
+        print("replay outlook failed:", e)
+        look = None
     return {
+        "outlook": look,
         "mode": "intraday", "universe": universe, "universe_name": UNIVERSES[universe]["name"],
         "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "elapsed": round(time.time() - t0, 1), "source": scanner.data_source(),
