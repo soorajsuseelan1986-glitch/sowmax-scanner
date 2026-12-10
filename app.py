@@ -21,8 +21,27 @@ import scanner  # noqa: E402
 from scanner import chart_data, run_scan  # noqa: E402
 from universe import UNIVERSES  # noqa: E402
 
+from flask.json.provider import DefaultJSONProvider  # noqa: E402
+import numpy as np  # noqa: E402
+
+
+class _JSON(DefaultJSONProvider):
+    """Turns numpy numbers/bools (easy to leak from pandas maths) into plain JSON instead of a server error."""
+    sort_keys = False
+
+    @staticmethod
+    def default(o):
+        if isinstance(o, np.bool_):
+            return bool(o)
+        if isinstance(o, np.integer):
+            return int(o)
+        if isinstance(o, np.floating):
+            return None if np.isnan(o) else float(o)
+        return DefaultJSONProvider.default(o)
+
+
 app = Flask(__name__, static_folder="static", static_url_path="")
-app.json.sort_keys = False
+app.json = _JSON(app)
 
 # ---- Login -------------------------------------------------------------------
 # Credentials come from environment variables (set them in Render → Environment,

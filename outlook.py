@@ -92,7 +92,7 @@ def compute(results, day=None, cutoff=None):
         view = "Down"
     else:
         view = "Sideways"
-    weak_trend = n_adx is not None and n_adx < 18 and abs(score) < 45
+    weak_trend = bool(n_adx is not None and n_adx < 18 and abs(score) < 45)  # plain bool: numpy bools break JSON
     if weak_trend:
         view = "Sideways"
     strength = abs(score) if view != "Sideways" else 100 - abs(score) * 2

@@ -320,6 +320,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Scans come back empty | Yahoo is blocking Render's servers. Connect Groww. |
 | **Groww offline** | Hover over the chip for the error. Check the TOTP token and secret, and that the subscription is active. Groww logins are limited to 150 a day; after a failure the app waits 10 minutes before retrying. |
 | `/api/feed` error "Non-base32 digit found" or "isn't a valid TOTP secret" | The wrong value is in `GROWW_TOTP_SECRET`. It must be the short secret, not the `eyJ…` token. |
+| No stocks after the "Scanning…" pop-up closes | Read the line at the bottom of the page. **"Scan failed: HTTP 500"** is a server error: check the Render logs. **"HTTP 401"** means the login expired; the page now sends you to the login screen by itself. A failed scan is retried once automatically, and the table explains what went wrong instead of staying blank. Set `SECRET_KEY` on Render so a restart doesn't log you out. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
 | Time machine: an older day isn't in the list | Only the last 4 trading days are kept (the intraday data covers 5 days, and each replay needs the day before for previous-day high/low). |

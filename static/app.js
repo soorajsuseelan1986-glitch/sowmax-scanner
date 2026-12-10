@@ -159,26 +159,36 @@ function scanModalStop() {
 let staleTimer = null, stalePolls = 0;
 const FEED_TXT = { groww: "Groww" };
 
-async function load(force = false, quiet = false) {
+let loadSeq = 0, loadBusy = false;
+
+async function load(force = false, quiet = false, retry = 0) {
   if (state.mode === "magic") return loadMagic();
   if (state.mode === "chart") return loadChartTab(force);
   clearTimeout(staleTimer);
   if (!quiet) stalePolls = 0;
   const btn = $("#refresh");
+  const my = quiet ? loadSeq : ++loadSeq;  // only the newest visible load controls the pop-up and the button
   if (!quiet) {
+    loadBusy = true;
     btn.disabled = true;
     btn.querySelector("span").textContent = "Scanning…";
     $("#loading").hidden = false;
     const rpl = state.mode === "intraday" && state.replay;
     scanModalStart(state.mode, rpl ? `Time machine ${rpl.time}` : `${MODE_TXT[state.mode]} scan`);
   }
+  const want = { mode: state.mode, universe: state.universe, replay: !!(state.mode === "intraday" && state.replay) };
   try {
-    const rp = state.mode === "intraday" && state.replay;
+    const rp = want.replay && state.replay;
     const r = await fetch(rp
       ? `/api/replay?universe=${state.universe}&time=${rp.time}${rp.date ? `&date=${rp.date}` : ""}`
       : `/api/scan/${state.mode}?universe=${state.universe}${force ? "&force=1" : ""}`);
+    if (r.status === 401) {  // signed out (e.g. the login expired): go and log in again
+      location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+      return;
+    }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const d = await r.json();
+    if (!d || !Array.isArray(d.results)) throw new Error(d && d.error ? d.error : "the server sent no results");
     if (d.mode !== state.mode || d.universe !== state.universe || !!d.replay !== !!(state.mode === "intraday" && state.replay)) return; // changed mid-request
     if (d.replay) state.replay = { date: d.replay.date, time: d.replay.time };
     state.data = d;
@@ -188,9 +198,22 @@ async function load(force = false, quiet = false) {
     const deep = new URLSearchParams(location.search).get("stock");
     if (deep && !state.deepDone) { state.deepDone = true; openDrawer(deep.toUpperCase()); }
   } catch (e) {
-    if (!quiet) $("#foot").textContent = `Scan failed: ${e.message}. Check that the server is running.`;
+    console.error("scan failed", e);
+    const same = want.mode === state.mode && want.universe === state.universe;
+    // The server can drop a long request (restart, proxy timeout): try again once by itself.
+    if (same && retry < 1 && my === loadSeq) {
+      $("#foot").textContent = `Scan interrupted (${e.message}). Trying again…`;
+      setTimeout(() => load(false, quiet, retry + 1), 3000);
+      return;
+    }
+    if (!quiet && same) {
+      $("#foot").textContent = `Scan failed: ${e.message}. Press Scan now to try again.`;
+      const shown = state.data && state.data.mode === state.mode && state.data.universe === state.universe;
+      if (!shown) showEmpty(`The scan didn't finish (${e.message}). Press <b>Scan now</b> to try again.`);
+    }
   } finally {
-    if (!quiet) {
+    if (!quiet && my === loadSeq) {
+      loadBusy = false;
       btn.disabled = false;
       btn.querySelector("span").textContent = "Scan now";
       $("#loading").hidden = true;
@@ -199,22 +222,35 @@ async function load(force = false, quiet = false) {
   }
 }
 
+function showEmpty(html) {
+  $("#tbody").innerHTML = "";
+  $("#emptyMsg").innerHTML = html;
+  $("#empty").hidden = false;
+}
+
+// Each part is drawn on its own, so a problem in one card can never leave the stock table empty.
+function safe(name, fn) {
+  try { fn(); } catch (e) { console.error(`render ${name} failed`, e); state.renderErr = name; }
+}
+
 function renderAll() {
   const d = state.data;
-  renderHeader(d);
-  renderStats(d.results);
-  renderPicks(d.results);
-  renderChips(d.results);
-  renderTable();
-  renderTm(d);
-  renderOutlook(d);
+  state.renderErr = null;
+  safe("chips", () => renderChips(d.results));  // first: drops filters that no longer match anything
+  safe("table", renderTable);
+  safe("header", () => renderHeader(d));
+  safe("stats", () => renderStats(d.results));
+  safe("picks", () => renderPicks(d.results));
+  safe("time machine", () => renderTm(d));
+  safe("outlook", () => renderOutlook(d));
   const t = new Date(d.updated);
   $("#foot").textContent = (d.replay ? `Time machine: ${DAY_FMT(d.replay.date)} at ${d.replay.time} · ` : "") +
     `${d.universe_name} · ${d.results.length} stocks scanned in ${d.elapsed}s · updated ${t.toLocaleTimeString("en-IN")}` +
-    (d.failed.length ? ` · no data: ${d.failed.join(", ")}` : "") +
+    (d.failed && d.failed.length ? ` · no data: ${d.failed.join(", ")}` : "") +
     (d.outdated && d.outdated.length ? ` · left out, data not updating: ${d.outdated.join(", ")}` : "") +
     (d.provisional ? " · market open: swing signals use today's unfinished candle and can change by the close" : "") +
-    (d.stale ? " · refreshing…" : "");
+    (d.stale ? " · refreshing…" : "") +
+    (state.renderErr ? ` · the ${state.renderErr} card couldn't be drawn` : "");
   setDataNote(d.source);
 }
 
@@ -457,6 +493,9 @@ function renderTable() {
   const rows = filtered();
   $("#tbody").innerHTML = rows.map((x, i) =>
     `<tr data-s="${x.symbol}" style="animation-delay:${Math.min(i, 20) * 12}ms">${cols.map((c) => `<td class="${c.n ? "n" : ""} ${c.cls || ""}">${c.r(x)}</td>`).join("")}</tr>`).join("");
+  $("#emptyMsg").innerHTML = state.data.results.length
+    ? "No stocks match these filters."
+    : `The scan came back with no stocks${state.data.failed && state.data.failed.length ? ` (no data for ${state.data.failed.length})` : ""}. Press <b>Scan now</b> to try again.`;
   $("#empty").hidden = rows.length > 0;
   $("#count").textContent = `${rows.length} of ${state.data.results.length} stocks`;
 }
@@ -1122,7 +1161,7 @@ function setAuto() {
   const sec = { swing: 900, smc: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
   $("#autoLbl").textContent = `Auto ${sec < 120 ? sec + "s" : sec / 60 + "m"}`;
   state.autoSec = sec; state.autoStart = Date.now();  // for "next auto-refresh at …" in the pop-up
-  if ($("#auto").checked) state.timer = setInterval(() => (state.mode === "chart" ? loadChartTab(true) : load()), sec * 1000);
+  if ($("#auto").checked) state.timer = setInterval(() => (state.mode === "chart" ? loadChartTab(true) : loadBusy ? null : load()), sec * 1000);  // skip if a scan is still running
 }
 
 function moveIndicator() {
