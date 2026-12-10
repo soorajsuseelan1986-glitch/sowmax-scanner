@@ -183,7 +183,7 @@ def scan(mode):
 def scan_progress():
     """Progress of a scan being computed, for the "scanning…" pop-up."""
     mode, universe = request.args.get("mode", "intraday"), request.args.get("universe", "nifty50")
-    if mode not in ("intraday", "swing", "smc") or universe not in UNIVERSES:
+    if mode not in ("intraday", "swing", "smc", "backtest") or universe not in UNIVERSES:
         abort(400)
     return jsonify(scanner.progress(mode, universe))
 
@@ -201,6 +201,23 @@ def replay_scan():
         abort(400, "bad date or time")
     if not d:
         abort(503)
+    return jsonify(d)
+
+
+@app.get("/api/backtest")
+def backtest_run():
+    """Intraday backtest over about a month: ?universe=nifty50&cost=0.08 (round-trip cost %, optional)."""
+    import backtest
+    universe = request.args.get("universe", "nifty50")
+    if universe not in UNIVERSES:
+        abort(400, "unknown universe")
+    try:
+        cost = float(request.args["cost"]) if request.args.get("cost") else None
+    except ValueError:
+        abort(400, "bad cost")
+    d = backtest.run(universe, cost, force=request.args.get("force") == "1")
+    if not d or not d.get("overall"):
+        return jsonify({"error": "Not enough intraday data to backtest yet. Try again in a minute."}), 503
     return jsonify(d)
 
 

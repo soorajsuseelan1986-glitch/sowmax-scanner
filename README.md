@@ -51,6 +51,8 @@ The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml
 | `GROWW_API_KEY` | optional | Groww TOTP token |
 | `GROWW_TOTP_SECRET` | optional | Groww TOTP secret |
 | `HOLIDAYS` | optional | Extra NSE holidays, `YYYY-MM-DD` comma-separated (see Market holidays) |
+| `MIN_STOP_PCT` | optional | Smallest intraday stop, % of price (default `0.6`; see Backtest) |
+| `BACKTEST_COST_PCT` | optional | Round-trip costs taken off each backtest / time-machine trade, % (default `0.08`) |
 
 Never put these values in the code: the GitHub repo is public. After changing them, click **Save, rebuild, and deploy**.
 
@@ -135,7 +137,17 @@ VWAP · EMA 9/21 · Supertrend (10,3) · RSI(14) > 55 / < 45 · 15-min opening r
 
 Setups it tags: ORB Breakout/Breakdown, PDH/PDL break, Supertrend flip, EMA cross, Volume surge
 (relative volume vs. the same time on previous days), Open = Low / Open = High, Gap up/down.
-Stop = Supertrend/ATR. Target = 2× risk (2R).
+Stop = just beyond the Supertrend line (kept within 0.5–2.5 ATR), or 1.5 ATR if Supertrend points the other way,
+and **never closer than 0.6% of the price** (`MIN_STOP_PCT`). Target = 2× risk (2R). The 0.6% floor comes from the
+backtest: tighter stops sit inside normal 5-minute noise and lost the most (−0.18R a trade with no floor vs −0.10R
+with 0.6%, Nifty 50, 12 Nov – 10 Dec 2026).
+
+### Position size (Qty column)
+The **₹ button** above the table sets your **capital**, **risk per trade %** and **leverage** (kept in your browser;
+default ₹1,00,000 · 1% · 1×). Every tab then shows a **Qty** column:
+**Qty = capital × risk % ÷ (entry − stop)**, capped by what capital × leverage can buy (marked `*` when capped,
+so you risk less than your setting). The stock's drawer shows the quantity, **₹ lost if stopped out**, **₹ made at
+target** and capital used. Costs aren't included there.
 
 ### Market outlook (Intraday tab)
 A card above the intraday results says whether the market is **likely to go UP, SIDEWAYS or DOWN**, with a
@@ -174,7 +186,29 @@ at any time, and what happened next:
   (for a sell) after that time in points and % with the time it peaked, and the **result** in points and %.
   Each row adds a tally: successes, failures and the net points for those 4 picks.
 - Link: `/?mode=intraday&at=09:20&date=2026-12-10`. Data: `/api/replay?universe=nifty50&date=2026-12-10&time=09:20`.
+- The summary also shows **Average R after costs** (1R = the amount risked; above 0 = the plans made money). With a
+  1:2 target you only need to win more than 1 in 3, so this is a better score than the win rate.
 - Code: [`replay.py`](replay.py). It reuses the last intraday scan's candles, so replays are instant after a scan.
+
+### Backtest (last month)
+**📊 Backtest last month** in the Time machine bar replays the intraday scanner over about a month (~20 trading days)
+and scores it like a trader would:
+- Every day the scan runs at 09:30, 10:00 … 14:30 using **only candles finished by then**. Each stock's **first
+  signal of the day** is traded at that price with the scanner's stop and a 1:2 target. If neither is hit, it's
+  squared off at **15:15** (like a broker's intraday auto square-off). A candle touching both counts as a stop.
+- Results are in **R** (1R = the amount risked), **after costs** (default 0.08% round trip for brokerage, taxes and
+  slippage; change it in the card and press **Run again**).
+- Headline: trades, win rate (needs > 33% at 1:2), **average R per trade** (expectancy), total R, profit factor
+  (> 1 = profit), average win / loss, longest losing streak, and the total in ₹ at your position size. A red/green
+  banner says plainly whether the rules made or lost money, and a bar per day shows good and bad days.
+- Tables: **minimum stop width** (the same trades with 0 / 0.4 / 0.6 / 0.8 / 1 / 1.2% stops; the current one is
+  highlighted), **by signal**, **by time of entry**, **by side**, **by the scanner's own stop width**, **by setup tag**
+  (best first), and the latest 40 trades.
+- Lists up to 100 stocks (Nifty 500 uses its first 100). About a minute for Nifty 50; the result is kept 30 minutes.
+- First result (Nifty 50, 12 Nov – 10 Dec 2026): **−0.10R a trade** after costs, so taking every signal lost money;
+  sells did better than buys, and Gap Up / ORB Breakdown / PDH Breakout were the only tags above 0. A month is a
+  small sample: check again as more days come in.
+- Link: `/?mode=intraday&bt=1` opens it. Data: `/api/backtest?universe=nifty50&cost=0.08`. Code: [`backtest.py`](backtest.py).
 
 ## Swing scan (daily candles)
 6 checks: Price vs EMA 20 · EMA 20/50 · EMA 50/200 · MACD vs signal · RSI · ADX with +DI/−DI.
@@ -257,6 +291,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - Chart diagnostics: `/api/debug/chart/TITAN?tf=5m`. Shows candle count, order, duplicates, empty values and raw
   Groww sample rows (no keys). Use it when a chart looks wrong.
 - Intraday time machine: `/?mode=intraday&at=09:20&date=2026-12-10` (leave out `date` for the latest day)
+- Intraday backtest: `/?mode=intraday&bt=1` (data: `/api/backtest?universe=nifty50`)
 - SMC tab: `/?mode=smc`
 - Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
@@ -271,6 +306,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `scanner.py` | Indicators, scan runner and caches, chart data, `smc_report()` for the Chart tab, `_download()` (all candle fetching) |
 | `outlook.py` | Market outlook (likely up / sideways / down) for the Intraday tab and the time machine |
 | `replay.py` | Intraday time machine: the scan at a chosen time, and each plan's outcome afterwards |
+| `backtest.py` | Intraday backtest over the last month: trades in R after costs, tables by stop width, signal, time, side, tag |
 | `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |

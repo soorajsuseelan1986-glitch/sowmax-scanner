@@ -101,7 +101,7 @@ function tagsCell(x) {
 // ---------- "scanning…" pop-up ----------
 // Shown when a scan makes you wait more than a second: what's scanning, progress, time left, next auto-refresh.
 const sm = { timer: null, poll: null, hidden: false, t0: 0, key: null };
-const MODE_TXT = { intraday: "Intraday", swing: "Swing", smc: "SMC" };
+const MODE_TXT = { intraday: "Intraday", swing: "Swing", smc: "SMC", backtest: "Backtest" };
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)}s`);
 
 function nextRefreshText() {
@@ -146,7 +146,8 @@ async function scanModalPoll() {
   $("#smFill").style.width = `${Math.max(3, frac * 100)}%`;
   $("#smLeft").textContent = p.phase === "analyse" ? "finishing…" : p.remaining > 0 ? `about ${dur(p.remaining)}` : "almost done…";
   $("#smCount").textContent = p.done ? `${p.done} / ${p.total}` : `${p.total} stocks`;
-  $("#smSub").textContent = p.phase === "analyse" ? "Data downloaded. Working out signals…" : `Downloading candles${p.done ? "" : " (estimated from the last scan's time)"}…`;
+  $("#smSub").textContent = p.phase === "backtest" ? "Replaying every day, every half hour…"
+    : p.phase === "analyse" ? "Data downloaded. Working out signals…" : `Downloading candles${p.done ? "" : " (estimated from the last scan's time)"}…`;
 }
 
 function scanModalStop() {
@@ -383,7 +384,49 @@ function outcomeCell(x) {
     <span class="${cls(o.pnl)} oc-p">${pct(o.pnl)}</span>`;
 }
 const OUTCOME_COL = { k: "outcome", t: "Outcome", n: 1, v: outVal, r: outcomeCell, cls: "occell" };
-const colsFor = () => (state.mode === "intraday" && state.data && state.data.replay ? [...COLS.intraday, OUTCOME_COL] : COLS[state.mode]);
+
+// ---------- position size ----------
+// Quantity so that hitting the stop loses only "risk %" of your capital, capped by what the capital
+// (× leverage) can buy. Settings are kept in this browser.
+const SIZE_DEF = { cap: 100000, risk: 1, lev: 1 };
+const size = (() => { try { return { ...SIZE_DEF, ...JSON.parse(localStorage.getItem("posSize")) }; } catch { return { ...SIZE_DEF }; } })();
+function sizeOf(x) {
+  if (x.entry == null || x.sl == null || x.entry === x.sl) return null;
+  const per = Math.abs(x.entry - x.sl);
+  const byRisk = Math.floor((size.cap * size.risk) / 100 / per), byCash = Math.floor((size.cap * size.lev) / x.entry);
+  const q = Math.max(0, Math.min(byRisk, byCash));
+  return { q, capped: byCash < byRisk, risk: q * per, reward: q * Math.abs(x.target - x.entry), need: q * x.entry };
+}
+const rupees = (v) => "₹" + Math.round(v).toLocaleString("en-IN");
+const QTY_COL = {
+  k: "qty", t: "Qty", n: 1, v: (x) => (sizeOf(x) || {}).q,
+  r: (x) => { const z = sizeOf(x); return z ? `<span title="Risk ${rupees(z.risk)} · needs ${rupees(z.need)}${z.capped ? " (limited by capital)" : ""}">${z.q.toLocaleString("en-IN")}${z.capped ? "*" : ""}</span>` : "—"; },
+};
+function sizeLabel() {
+  $("#sizeBtn").innerHTML = `<b>${rupees(size.cap)}</b> · risk ${size.risk}%${size.lev > 1 ? ` · ${size.lev}×` : ""}`;
+}
+function bindSize() {
+  const pop = $("#sizePop");
+  sizeLabel();
+  $("#sizeBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    pop.hidden = !pop.hidden;
+    if (!pop.hidden) { $("#szCap").value = size.cap; $("#szRisk").value = size.risk; $("#szLev").value = size.lev; $("#szCap").focus(); }
+  });
+  pop.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", () => (pop.hidden = true));
+  pop.addEventListener("input", () => {
+    const n = (id, lo, hi, d) => { const v = parseFloat($(id).value); return isFinite(v) && v >= lo && v <= hi ? v : d; };
+    size.cap = n("#szCap", 1000, 1e10, size.cap); size.risk = n("#szRisk", 0.05, 10, size.risk); size.lev = n("#szLev", 1, 10, size.lev);
+    try { localStorage.setItem("posSize", JSON.stringify(size)); } catch {}
+    sizeLabel(); renderTable();
+  });
+}
+
+const colsFor = () => {
+  const base = state.mode === "intraday" && state.data && state.data.replay ? [...COLS.intraday, QTY_COL, OUTCOME_COL] : [...COLS[state.mode], QTY_COL];
+  return base;
+};
 const DAY_FMT = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
 
 function renderTm(d) {
@@ -414,9 +457,10 @@ function renderTm(d) {
          ${oc("open", s.open, "", r.live_day ? "Still open" : "Closed, no hit")}
          <div class="tm-s"><b class="${s.win_rate >= 50 ? "up" : s.win_rate != null ? "down" : ""}">${s.win_rate == null ? "—" : s.win_rate + "%"}</b><span>Win rate (target vs stop)</span></div>
          <div class="tm-s"><b class="${cls(s.avg_pnl)}">${pct(s.avg_pnl)}</b><span>Average result</span></div>
+         <div class="tm-s"><b class="${cls(s.exp_r)}">${s.exp_r == null ? "—" : (s.exp_r > 0 ? "+" : "") + s.exp_r.toFixed(2) + "R"}</b><span>Average R after ${s.cost_pct}% costs</span></div>
          <div class="tm-s"><b class="${cls(s.strong_avg_pnl)}">${pct(s.strong_avg_pnl)}</b><span>Average, Strong signals (${s.strong})</span></div>
        </div>
-       <p class="tm-note">Each stock is scanned with only the candles finished by ${r.time}; then the candles after that show whether its plan hit the target or the stop first (a candle touching both counts as a stop). Click a number to filter.</p>`;
+       <p class="tm-note">Each stock is scanned with only the candles finished by ${r.time}; then the candles after that show whether its plan hit the target or the stop first (a candle touching both counts as a stop). With a 1:2 target you need to win more than 1 in 3 to make money, so judge by <b>Average R</b> (1R = the amount risked; above 0 = profitable) rather than win rate. Click a number to filter.</p>`;
 }
 
 // Market outlook card (Intraday tab): likely Up / Sideways / Down, with the reasons; in the time machine also
@@ -445,6 +489,82 @@ function renderOutlook(d) {
     <p class="ol-note">A reading of the current trend from fixed rules (NIFTY and BANK NIFTY 5-min trend, signal breadth, advance/decline, India VIX), not a forecast. Trends often continue but can reverse; use the time machine to see how it has done.</p>`;
 }
 
+// ---------- intraday backtest ----------
+// The intraday scanner's trade plans replayed over about a month, scored in R after costs.
+const R = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}R`);
+function btTable(title, rows, note, first = "") {
+  if (!rows || !rows.length) return "";
+  return `<div class="bt-t"><h4>${title}</h4>${note ? `<p class="muted">${note}</p>` : ""}
+    <table><thead><tr><th>${first}</th><th class="n">Trades</th><th class="n">Win %</th><th class="n">Target / Stop / 15:15</th><th class="n">Avg R</th><th class="n">Total R</th><th class="n">Profit factor</th></tr></thead>
+    <tbody>${rows.map((x) => `<tr class="${x.current ? "cur" : ""}"><td>${x.name}</td><td class="n">${x.n}</td><td class="n">${x.win_rate}%</td>
+      <td class="n"><span class="up">${x.target}</span> / <span class="down">${x.stop}</span> / ${x.closed}</td>
+      <td class="n"><b class="${cls(x.exp)}">${R(x.exp)}</b></td><td class="n ${cls(x.total)}">${x.total > 0 ? "+" : ""}${x.total}R</td><td class="n">${x.pf ?? "—"}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+function renderBacktest(d) {
+  const o = d.overall, perR = (size.cap * size.risk) / 100;
+  const good = o.exp > 0;
+  const days = d.daily.map((x) => x.total), mx = Math.max(1, ...days.map(Math.abs));
+  $("#bt").innerHTML = `
+    <div class="bt-head">
+      <div><b>Backtest</b> <span class="muted">· ${d.universe_name}${d.capped ? ` (first ${d.stocks})` : ""} · ${DAY_FMT(d.from)} – ${DAY_FMT(d.to)} · ${d.days} trading days</span></div>
+      <div class="bt-ctrl"><label>Costs <input id="btCost" type="number" step="0.01" min="0" max="1" value="${d.cost_pct}">%</label>
+        <button class="btn" id="btRun">Run again</button><button class="icon-btn" id="btClose" aria-label="Close backtest">✕</button></div>
+    </div>
+    <div class="bt-verdict ${good ? "up" : "down"}">${good
+      ? `These rules <b>made money</b>: ${R(o.exp)} per trade on average after costs.`
+      : `These rules <b>lost money</b>: ${R(o.exp)} per trade on average after costs. Don't trade every signal; use the tables below to see what works.`}</div>
+    <div class="tm-stats bt-stats">
+      <div class="tm-s"><b>${o.n}</b><span>Trades (first signal per stock per day)</span></div>
+      <div class="tm-s"><b>${o.win_rate}%</b><span>Win rate (need &gt; 33% at 1:${d.reward_risk})</span></div>
+      <div class="tm-s"><b class="${cls(o.exp)}">${R(o.exp)}</b><span>Average R per trade</span></div>
+      <div class="tm-s"><b class="${cls(o.total)}">${o.total > 0 ? "+" : ""}${o.total}R</b><span>Total R</span></div>
+      <div class="tm-s"><b>${o.pf ?? "—"}</b><span>Profit factor (&gt; 1 = profit)</span></div>
+      <div class="tm-s"><b><span class="up">${R(o.avg_win)}</span> / <span class="down">${R(o.avg_loss)}</span></b><span>Average win / loss</span></div>
+      <div class="tm-s"><b>${o.max_losing_streak}</b><span>Longest losing streak</span></div>
+      <div class="tm-s"><b class="${cls(o.total)}">${o.total * perR >= 0 ? "+" : "−"}${rupees(Math.abs(o.total * perR))}</b><span>At your size (${rupees(perR)} risk a trade)</span></div>
+    </div>
+    <p class="tm-note">Every day the intraday scan is replayed at ${d.slots[0]}, ${d.slots[1]} … ${d.slots[d.slots.length - 1]} using only candles finished by then. Each stock's <b>first</b> signal of the day is traded at that price with the scanner's stop and a 1:${d.reward_risk} target; if neither is hit it's closed at ${d.square_off}. A candle touching both counts as a stop. <b>1R</b> = the amount risked. ${d.cost_pct}% is taken off each trade for brokerage, taxes and slippage. Minimum stop now: <b>${d.min_stop}%</b>.</p>
+    <div class="bt-daily" title="Total R per day">${d.daily.map((x) => `<div class="bd"><i class="${x.total >= 0 ? "up" : "down"}" style="height:${Math.max(3, (Math.abs(x.total) / mx) * 100)}%"></i><span>${x.day.slice(8)}</span><em>${DAY_FMT(x.day)}: ${x.total > 0 ? "+" : ""}${x.total}R, ${x.n} trades</em></div>`).join("")}</div>
+    <div class="bt-grid">
+      ${btTable("Minimum stop width", d.stop_widths.map((x) => ({ ...x, name: x.min_stop ? `${x.min_stop}%${x.current ? " (now)" : ""}` : "None (old)" })), "The same trades with the stop pushed out to at least this % (target stays 2× the risk). Tight stops sit inside normal 5-min noise.", "Min stop")}
+      ${btTable("By signal", d.by_signal, "First signal of that type per stock per day.", "Signal")}
+      ${btTable("By time of entry", d.by_time, "If you only took signals in that window.", "Window")}
+      ${btTable("By side", d.by_side, "", "Side")}
+      ${btTable("By the scanner's own stop width", d.by_width, "How far the Supertrend/ATR stop was before the minimum was applied.", "Stop")}
+      ${btTable("By setup tag", d.by_tag, "Best first. Only tags with 10+ trades.", "Setup")}
+    </div>
+    <details class="bt-recent"><summary>Latest ${d.recent.length} trades</summary>
+      <table><thead><tr><th>Day</th><th>Time</th><th>Stock</th><th>Signal</th><th class="n">Entry</th><th class="n">Stop %</th><th>Result</th><th class="n">Exit</th><th class="n">R</th></tr></thead>
+      <tbody>${d.recent.map((t) => `<tr><td>${DAY_FMT(t.day)}</td><td>${t.time}</td><td><b>${t.symbol}</b></td><td>${t.signal}</td><td class="n">${fmt(t.entry)}</td><td class="n">${t.risk_pct}%</td>
+        <td><span class="oc ${t.status}">${{ target: "✓ Target", stop: "✕ Stop", closed: "■ 15:15" }[t.status]}</span> <small class="muted">${t.at}</small></td><td class="n">${fmt(t.exit)}</td><td class="n"><b class="${cls(t.R)}">${R(t.R)}</b></td></tr>`).join("")}</tbody></table></details>
+    <p class="tm-note">Past results on ${d.days} days don't guarantee future ones; a month is a small sample. Run in ${d.elapsed}s.</p>`;
+  $("#bt").hidden = false;
+  $("#btClose").addEventListener("click", () => ($("#bt").hidden = true));
+  $("#btRun").addEventListener("click", () => loadBacktest(true));
+}
+
+async function loadBacktest(force = false) {
+  if (loadBusy) return;
+  const btn = $("#tmBt"); btn.disabled = true; loadBusy = true;
+  scanModalStart("backtest", "Backtest of the last month");
+  try {
+    const c = $("#btCost") ? $("#btCost").value : "";
+    const r = await fetch(`/api/backtest?universe=${state.universe}${c ? `&cost=${c}` : ""}${force ? "&force=1" : ""}`);
+    if (r.status === 401) { location.href = "/login"; return; }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
+    renderBacktest(d);
+    $("#bt").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (e) {
+    $("#bt").innerHTML = `<div class="bt-verdict down">Backtest failed: ${e.message}</div>`;
+    $("#bt").hidden = false;
+  } finally {
+    btn.disabled = false; loadBusy = false;
+    scanModalStop();
+  }
+}
+
 function setReplay(date, time) {
   state.replay = time ? { date: date || (state.replay && state.replay.date) || "", time } : null;
   state.oc = "all";
@@ -457,6 +577,7 @@ function setReplay(date, time) {
 
 function bindTm() {
   $("#tmLive").addEventListener("click", () => setReplay(null, null));
+  $("#tmBt").addEventListener("click", () => loadBacktest());
   $("#tmQuick").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) setReplay(null, b.dataset.t); });
   $("#tmTime").addEventListener("change", (e) => e.target.value && setReplay($("#tmDate").value, e.target.value));
   $("#tmDate").addEventListener("change", (e) => e.target.value && setReplay(e.target.value, $("#tmTime").value || "09:20"));
@@ -520,7 +641,13 @@ function openDrawer(sym) {
        <div class="box sl"><div class="k">Stop loss</div><div class="v down">${fmt(x.sl)}</div></div>
        <div class="box tg"><div class="k">Target</div><div class="v up">${fmt(x.target)}</div></div>
        <div class="rr"><div class="rr-bar"><i></i><i></i></div>
-         <div class="rr-l"><span class="down">Risk ₹${fmt(risk)} (${(risk / x.entry * 100).toFixed(2)}%)</span><span class="up">Reward ₹${fmt(risk * 2)}</span></div></div>
+         <div class="rr-l"><span class="down">Risk ₹${fmt(risk)}/share (${(risk / x.entry * 100).toFixed(2)}%)</span><span class="up">Reward ₹${fmt(risk * 2)}/share</span></div></div>
+       ${(() => { const z = sizeOf(x); return z ? `<div class="pos">
+         <div><small>Quantity</small><b>${z.q.toLocaleString("en-IN")}</b></div>
+         <div><small>If stopped out</small><b class="down">−${rupees(z.risk)}</b></div>
+         <div><small>If target hit</small><b class="up">+${rupees(z.reward)}</b></div>
+         <div><small>Capital used</small><b>${rupees(z.need)}</b></div>
+         <p>Sized to risk ${size.risk}% of ${rupees(size.cap)}${size.lev > 1 ? ` with ${size.lev}× leverage` : ""}${z.capped ? ": <b>limited by capital</b>, so you risk less than that" : ""}. Change it with the ₹ button above the table. Costs not included.</p></div>` : ""; })()}
        ${x.outcome && x.outcome.status ? `<p class="note oc-note">Time machine (${state.data.replay.time}): ${outcomeCell(x)} · best ${pct(x.outcome.best)}, worst ${pct(x.outcome.worst)} along the way</p>` : ""}
        <p class="note">${{ intraday: "Stop is set from the Supertrend line and ATR.", swing: "Stop is set from the 10-day swing low/high, kept within 1–3× ATR.", smc: "Stop is just beyond the nearest order block (or the last swing), kept within 0.5–3× ATR." }[state.mode]}</p>`
     : `<p class="note">No clear direction, so there is no trade plan.</p>`;
@@ -1189,6 +1316,7 @@ function setMode(mode) {
   $("#magic").hidden = !isMagic;
   $("#chartTab").hidden = !isChart;
   $("#tm").hidden = mode !== "intraday";
+  if (mode !== "intraday") $("#bt").hidden = true;
   if (mode !== "intraday") $("#outlook").hidden = true;
   $("#stats").hidden = noScan;
   $(".board").hidden = noScan;
@@ -1208,7 +1336,7 @@ function bind() {
     load();
   }));
   $("#refresh").addEventListener("click", () => load(true));
-  $("#universe").addEventListener("change", (e) => { state.universe = e.target.value; state.tags.clear(); load(); });
+  $("#universe").addEventListener("change", (e) => { state.universe = e.target.value; state.tags.clear(); $("#bt").hidden = true; load(); });
   $("#auto").addEventListener("change", setAuto);
   $("#q").addEventListener("input", (e) => { state.q = e.target.value; renderTable(); });
   $("#sigFilter").addEventListener("click", (e) => {
@@ -1302,9 +1430,10 @@ async function init() {
   bind();
   bindChartTab();
   bindTm();
+  bindSize();
   $("#smHide").addEventListener("click", () => { sm.hidden = true; scanModalStop(); });
   setAuto();
-  load();
+  load().then(() => { if (state.mode === "intraday" && new URLSearchParams(location.search).get("bt")) loadBacktest(); });  // ?bt=1 opens the backtest
   feedStatus();
 }
 

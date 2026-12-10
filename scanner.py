@@ -1,5 +1,6 @@
 """Scanner engine: data download, indicators, intraday + swing setups."""
 import math
+import os
 import threading
 import time
 from datetime import datetime
@@ -167,7 +168,27 @@ def _signal(score, max_score):
 # Intraday scan (5-minute candles)
 # --------------------------------------------------------------------------
 
-def scan_intraday_one(sym, df):
+# Smallest intraday stop, as % of price. Tighter stops sit inside normal 5-min noise and costs eat
+# a big share of the risk; the backtest (time machine → Backtest) compares widths. Env: MIN_STOP_PCT.
+MIN_STOP_PCT = float(os.environ.get("MIN_STOP_PCT", "0.6"))
+REWARD_RISK = 2.0  # target = 2 × the risk
+
+
+def intraday_plan(ltp, score, st, st_dir, a, min_stop=None):
+    """Entry / stop / target for an intraday signal (None if no side)."""
+    if not score:
+        return None, None
+    side = 1 if score > 0 else -1
+    if st_dir == side:  # Supertrend on our side: stop just beyond it (0.5–2.5 ATR away)
+        dist = min(max(abs(ltp - st), 0.5 * a), 2.5 * a)
+    else:
+        dist = 1.5 * a
+    m = MIN_STOP_PCT if min_stop is None else min_stop
+    dist = max(dist, ltp * m / 100)
+    return ltp - side * dist, ltp + side * REWARD_RISK * dist
+
+
+def scan_intraday_one(sym, df, min_stop=None):
     if len(df) < 30:
         return None
     df = df.copy()
@@ -251,15 +272,7 @@ def scan_intraday_one(sym, df):
     if gap < -1:
         tags.append("Gap Down")
 
-    a = last["atr"]
-    if score > 0:
-        sl = max(min(last["st"], ltp - 0.5 * a), ltp - 2.5 * a) if last["st_dir"] == 1 else ltp - 1.5 * a
-        tgt = ltp + 2 * (ltp - sl)
-    elif score < 0:
-        sl = min(max(last["st"], ltp + 0.5 * a), ltp + 2.5 * a) if last["st_dir"] == -1 else ltp + 1.5 * a
-        tgt = ltp - 2 * (sl - ltp)
-    else:
-        sl = tgt = None
+    sl, tgt = intraday_plan(ltp, score, last["st"], last["st_dir"], last["atr"], min_stop)
 
     return {
         "symbol": sym, "ltp": _r(ltp), "chg": _r((ltp - pdc) / pdc * 100),
@@ -405,12 +418,15 @@ CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", sca
 # Scan progress for the "scanning…" pop-up: key -> {state, since, done, total, expected, phase}
 _progress = {}
 _last_elapsed = {}  # key -> seconds the last scan took, for the time-remaining estimate
-SEC_PER_STOCK = {"intraday": 0.18, "swing": 0.18, "smc": 0.16}
+SEC_PER_STOCK = {"intraday": 0.18, "swing": 0.18, "smc": 0.16, "backtest": 1.0}
 
 
 def _expected(mode, universe):
     key = (mode, universe)
-    return _last_elapsed.get(key) or round(2 + len(UNIVERSES[universe]["symbols"]) * SEC_PER_STOCK.get(mode, 0.18), 1)
+    n = len(UNIVERSES[universe]["symbols"])
+    if mode == "backtest":
+        n = min(n, 100)
+    return _last_elapsed.get(key) or round(2 + n * SEC_PER_STOCK.get(mode, 0.18), 1)
 
 
 def progress(mode, universe):
@@ -425,7 +441,7 @@ def progress(mode, universe):
     p["elapsed"] = round(now - p["since"], 1)
     if p["state"] == "running":
         by_time = p["expected"] - (now - p["started"])
-        if p.get("done") and p.get("phase") == "download":  # live count from Groww: extrapolate
+        if p.get("done") and p.get("phase") in ("download", "backtest"):  # live count: extrapolate
             rate = (now - p["started"]) / p["done"]
             by_count = rate * (p["total"] - p["done"]) + 1.5
             p["remaining"] = round(max(0, min(by_count, max(by_time, by_count * 0.5))), 0)

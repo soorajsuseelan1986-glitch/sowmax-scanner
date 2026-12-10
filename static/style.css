@@ -702,3 +702,48 @@ body.fullchart .hero-wave, body.fullchart .topbar::after { display: none !import
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .hero-wave { display: none; }
 }
+
+/* ---------- position size ---------- */
+.size-wrap { position: relative; }
+.size-btn b { font-family: var(--mono); }
+.size-pop { position: absolute; z-index: 60; top: calc(100% + 8px); right: 0; width: 270px; padding: 14px; border-radius: 14px; background: var(--panel-solid); border: 1px solid var(--line); box-shadow: var(--shadow-lg); display: grid; gap: 8px; font-size: 13px; }
+.size-pop label { display: grid; gap: 4px; color: var(--muted); font-weight: 600; font-size: 12px; }
+.size-pop input, .bt-ctrl input { height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: 600 14px var(--mono); }
+.size-pop p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.pos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.pos > div { padding: 8px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.pos small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+.pos b { font: 700 14px var(--mono); }
+.pos p { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--muted); }
+@media (max-width: 560px) { .pos { grid-template-columns: repeat(2, 1fr); } .size-pop { right: auto; left: 0; } }
+
+/* ---------- backtest ---------- */
+.tm-bt { font-weight: 700; }
+.bt { scroll-margin-top: 80px; margin: 14px 0; padding: 18px; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.bt-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 15px; }
+.bt-ctrl { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.bt-ctrl input { width: 74px; margin: 0 4px; }
+.bt-verdict { margin: 12px 0; padding: 12px 14px; border-radius: 12px; font-size: 14.5px; border: 1px solid; }
+.bt-verdict.up { color: var(--up); border-color: color-mix(in srgb, var(--up) 40%, transparent); background: color-mix(in srgb, var(--up) 9%, transparent); }
+.bt-verdict.down { color: var(--down); border-color: color-mix(in srgb, var(--down) 40%, transparent); background: color-mix(in srgb, var(--down) 9%, transparent); }
+.bt-stats { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.bt-daily { display: flex; align-items: flex-end; gap: 4px; height: 90px; margin: 12px 0 4px; padding: 6px 4px 18px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
+.bt-daily .bd { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.bt-daily i { display: block; width: 100%; max-width: 22px; border-radius: 4px 4px 2px 2px; }
+.bt-daily i.up { background: var(--up); } .bt-daily i.down { background: var(--down); }
+.bt-daily span { position: absolute; bottom: -16px; font-size: 10px; color: var(--muted); }
+.bt-daily em { display: none; position: absolute; bottom: 100%; z-index: 5; white-space: nowrap; padding: 4px 8px; border-radius: 8px; background: var(--panel-solid); border: 1px solid var(--line); font-size: 11.5px; font-weight: 600; font-style: normal; }
+.bt-daily .bd:hover em { display: block; }
+.bt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(540px, 1fr)); gap: 14px; margin-top: 14px; }
+.bt-t h4 { margin: 0 0 2px; font-size: 14px; }
+.bt-t p { margin: 0 0 6px; font-size: 12px; }
+.bt-t table, .bt-recent table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.bt-t th, .bt-t td, .bt-recent th, .bt-recent td { padding: 6px 7px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.bt-t th, .bt-recent th { font-size: 11px; color: var(--muted); font-weight: 700; }
+.bt-t .n, .bt-recent .n { text-align: right; font-family: var(--mono); }
+.bt-t tr.cur td { background: color-mix(in srgb, var(--brand-1) 12%, transparent); font-weight: 700; }
+.bt-recent { margin-top: 14px; }
+.bt-recent summary { cursor: pointer; font-weight: 700; font-size: 14px; }
+.bt-t, .bt-recent { overflow-x: auto; }
+@media (max-width: 620px) { .bt-grid { grid-template-columns: 1fr; } }
+.bt tbody tr { animation: none; cursor: default; }

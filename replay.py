@@ -10,6 +10,7 @@ outcome of its trade plan:
   closed  - neither all day: profit/loss at the day's close
 Stocks with no trade plan (Neutral) just show how far price moved after that time.
 """
+import os
 import time
 from datetime import date, datetime, timedelta
 
@@ -135,7 +136,12 @@ def replay(universe="nifty50", day=None, at="09:20"):
     stops = sum(r["outcome"]["status"] == "stop" for r in results)
     pnls = [r["outcome"]["pnl"] for r in with_plan if r["outcome"]["pnl"] is not None]
     strong = [r for r in results if r["signal"].startswith("Strong") and r["outcome"]["pnl"] is not None]
+    # average R per trade after costs (1R = entry-to-stop risk): above 0 means the plans made money
+    cost = float(os.environ.get("BACKTEST_COST_PCT", "0.08"))
+    rs = [((r["outcome"]["exit"] - r["ltp"]) * (1 if r["score"] > 0 else -1) - r["ltp"] * cost / 100) / abs(r["ltp"] - r["sl"])
+          for r in with_plan if r["outcome"]["exit"] is not None and r["sl"] is not None and r["ltp"] != r["sl"]]
     summary = {
+        "exp_r": _r(sum(rs) / len(rs)) if rs else None, "cost_pct": cost,
         "signals": len(with_plan), "target": hits, "stop": stops,
         "open": len(with_plan) - hits - stops,
         "win_rate": _r(hits / (hits + stops) * 100, 0) if hits + stops else None,

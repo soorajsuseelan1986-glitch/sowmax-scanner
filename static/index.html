@@ -110,6 +110,7 @@
         </div>
         <div class="tm-ctrl">
           <button class="chip tm-live on" id="tmLive">● Live</button>
+          <button class="chip tm-bt" id="tmBt" title="Replay the intraday signals over the last month and score them">📊 Backtest last month</button>
           <div class="select"><select id="tmDate" aria-label="Day"></select><svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
           <div class="select"><select id="tmTime" aria-label="Time"></select><svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
         </div>
@@ -117,6 +118,8 @@
       <div class="tm-quick" id="tmQuick"></div>
       <div class="tm-sum" id="tmSum" hidden></div>
     </section>
+
+    <section class="bt" id="bt" hidden></section>
 
     <section class="ol" id="outlook" hidden></section>
 
@@ -142,6 +145,16 @@
           <button data-f="bull"><i class="dot up"></i>Bullish</button>
           <button data-f="bear"><i class="dot down"></i>Bearish</button>
           <button data-f="strong">★ Strong</button>
+        </div>
+        <div class="size-wrap">
+          <button class="chip size-btn" id="sizeBtn" title="Position size: capital and risk per trade, for the Qty column"></button>
+          <div class="size-pop" id="sizePop" hidden>
+            <b>Position size</b>
+            <label>Capital (₹)<input id="szCap" type="number" min="1000" step="1000"></label>
+            <label>Risk per trade (%)<input id="szRisk" type="number" min="0.05" max="10" step="0.05"></label>
+            <label>Leverage (×)<input id="szLev" type="number" min="1" max="10" step="1"></label>
+            <p>Qty = capital × risk % ÷ (entry − stop), capped by what capital × leverage can buy. Pros risk 0.5–1% a trade. Saved in this browser.</p>
+          </div>
         </div>
         <span class="count muted" id="count"></span>
       </div>
