@@ -2,7 +2,8 @@
 
 A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
 **SMC (Smart Money Concepts)** setups, plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX
-option trades. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator**.
+option trades. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator**. The Intraday tab has a **Time machine**
+to replay the scan at any time of day and see which signals hit their target or stop.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
 - **Code:** https://github.com/soorajsuseelan1986-glitch/sowmax-scanner
@@ -132,6 +133,10 @@ at any time, and what happened next:
   Hover a result for the best and worst move along the way. Stocks without a plan show how far price moved.
 - The summary shows trade plans, targets, stops, still open, the **win rate** (targets vs stops), the average result,
   and the average for Strong signals. Click a number to filter the table. **● Live** goes back to the live scan.
+- **Top picks** (the top 4 buys and top 4 sells as ranked at that time) show their performance on each card:
+  **Success** (target hit) / **Failure** (stop hit) / In profit / In loss, the **max rally** (for a buy) or **max fall**
+  (for a sell) after that time in points and % with the time it peaked, and the **result** in points and %.
+  Each row adds a tally: successes, failures and the net points for those 4 picks.
 - Link: `/?mode=intraday&at=09:20&date=2026-12-10`. Data: `/api/replay?universe=nifty50&date=2026-12-10&time=09:20`.
 - Code: [`replay.py`](replay.py). It reuses the last intraday scan's candles, so replays are instant after a scan.
 
@@ -215,6 +220,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - Data-feed status: `/api/feed` (`"source":"groww"` and `"connected":true` = live)
 - Chart diagnostics: `/api/debug/chart/TITAN?tf=5m`. Shows candle count, order, duplicates, empty values and raw
   Groww sample rows (no keys). Use it when a chart looks wrong.
+- Intraday time machine: `/?mode=intraday&at=09:20&date=2026-12-10` (leave out `date` for the latest day)
 - SMC tab: `/?mode=smc`
 - Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
@@ -284,6 +290,9 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | **Groww offline** | Hover over the chip for the error. Check the TOTP token and secret, and that the subscription is active. Groww logins are limited to 150 a day; after a failure the app waits 10 minutes before retrying. |
 | `/api/feed` error "Non-base32 digit found" or "isn't a valid TOTP secret" | The wrong value is in `GROWW_TOTP_SECRET`. It must be the short secret, not the `eyJ…` token. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
+| Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
+| Time machine: an older day isn't in the list | Only the last 4 trading days are kept (the intraday data covers 5 days, and each replay needs the day before for previous-day high/low). |
+| Time machine is slow the first time on Nifty 500 | It downloads the day's 5-min candles for all 500 stocks once (about a minute). After that, every time and day is instant. |
 | Chart tab: nothing opens after entering a symbol | Chrome blocked the new tab. Click the pop-up icon at the right of the address bar and allow pop-ups for the site (or it opens in the same tab). |
 | Chart tab: "No chart found for …" | The symbol isn't known: pick one from the suggestions (NSE symbol, e.g. `M&M`, `BAJAJ-AUTO`) or an index name (`NIFTY`, `BANKNIFTY`, `SENSEX`). |
 | Run SMC: "Not enough candles on this timeframe" | The engine needs at least 120 candles. Switch to a shorter timeframe (e.g. 15m or 1D). |

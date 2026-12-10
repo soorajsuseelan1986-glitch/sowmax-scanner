@@ -49,18 +49,27 @@ def _candles(universe):
 def _outcome(r, after, live_day):
     """Follow the trade plan through the candles after the chosen time."""
     entry = r["ltp"]
-    out = {"status": None, "at": None, "exit": None, "pnl": None, "move": None, "best": None, "worst": None}
+    out = {"status": None, "at": None, "exit": None, "pnl": None, "move": None, "best": None, "worst": None,
+           "pts": None, "best_pts": None, "worst_pts": None, "move_pts": None, "best_at": None}
     if after is None or after.empty or not entry:
         return out
     last = float(after["Close"].iloc[-1])
     out["move"] = _r((last / entry - 1) * 100)
+    out["move_pts"] = _r(last - entry)
     side = 1 if r["score"] > 0 else -1 if r["score"] < 0 else 0
     if not side or r["sl"] is None:
         return out
     sl, tgt = r["sl"], r["target"]
     hi, lo = after["High"].values, after["Low"].values
-    out["best"] = _r(((hi.max() if side > 0 else lo.min()) / entry - 1) * 100 * side)
-    out["worst"] = _r(((lo.min() if side > 0 else hi.max()) / entry - 1) * 100 * side)
+    # biggest move in the trade's favour (the "rally" for a buy, the fall for a sell) and against it, after the chosen time
+    best_px = hi.max() if side > 0 else lo.min()
+    worst_px = lo.min() if side > 0 else hi.max()
+    out["best"] = _r((best_px / entry - 1) * 100 * side)
+    out["worst"] = _r((worst_px / entry - 1) * 100 * side)
+    out["best_pts"] = _r((best_px - entry) * side)
+    out["worst_pts"] = _r((worst_px - entry) * side)
+    k = int(hi.argmax() if side > 0 else lo.argmin())
+    out["best_at"] = (after.index[k] + BAR).strftime("%H:%M")
     for t, h, l in zip(after.index, hi, lo):
         stop_hit = l <= sl if side > 0 else h >= sl
         tgt_hit = h >= tgt if side > 0 else l <= tgt
@@ -73,6 +82,7 @@ def _outcome(r, after, live_day):
     else:  # neither level touched: still running today, or closed at the day's last price
         out.update(status="open" if live_day else "closed", exit=_r(last))
     out["pnl"] = _r((out["exit"] / entry - 1) * 100 * side)
+    out["pts"] = _r((out["exit"] - entry) * side)
     return out
 
 

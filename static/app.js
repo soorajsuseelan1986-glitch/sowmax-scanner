@@ -227,13 +227,40 @@ function renderPicks(rs) {
         <div class="pick-id">${avatar(x.symbol)}<div><b>${x.symbol}</b><small class="${side === "bull" ? "up" : "down"}">${x.signal}</small></div></div>
         <div class="ring" style="--p:${p};--col:var(--${side === "bull" ? "up" : "down"})"><span>${x.score > 0 ? "+" : ""}${x.score}</span></div>
       </div>
-      <div class="pick-px"><span class="num">₹${fmt(x.ltp)}</span>${chgPill(x.chg)}</div>
-      <div class="tags">${x.tags.slice(0, 3).map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("") || '<span class="muted" style="font-size:12px">Trend-following signal</span>'}</div>
+      <div class="pick-px"><span class="num">₹${fmt(x.ltp)}</span>${x.outcome ? `<small class="muted">at ${state.data.replay.time}</small>` : chgPill(x.chg)}</div>
+      ${x.outcome && x.outcome.status ? pickOutcome(x) : `<div class="tags">${x.tags.slice(0, 3).map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("") || '<span class="muted" style="font-size:12px">Trend-following signal</span>'}</div>`}
     </button>`;
   };
+  // Time machine: how each side's top picks did after the chosen time
+  const tally = (xs) => {
+    const done = xs.filter((x) => x.outcome && x.outcome.status);
+    if (!done.length) return "";
+    const win = done.filter((x) => x.outcome.status === "target").length, loss = done.filter((x) => x.outcome.status === "stop").length;
+    const net = done.reduce((a, x) => a + (x.outcome.pts || 0), 0), netPct = done.reduce((a, x) => a + (x.outcome.pnl || 0), 0) / done.length;
+    return `<span class="pk-tally"><b class="up">✓ ${win}</b> <b class="down">✕ ${loss}</b>${done.length - win - loss ? ` <b class="muted">• ${done.length - win - loss}</b>` : ""}
+      · net <b class="${cls(net)}">${net > 0 ? "+" : ""}${fmt(net)} pts</b> <small class="${cls(netPct)}">(avg ${pct(netPct)})</small></span>`;
+  };
   $("#picks").innerHTML =
-    (bulls.length ? `<div class="picks-row-label up">▲ Long ideas</div>` + bulls.map((x) => card(x, "bull")).join("") : "") +
-    (bears.length ? `<div class="picks-row-label down">▼ Short ideas</div>` + bears.map((x) => card(x, "bear")).join("") : "");
+    (bulls.length ? `<div class="picks-row-label up">▲ Long ideas ${tally(bulls)}</div>` + bulls.map((x) => card(x, "bull")).join("") : "") +
+    (bears.length ? `<div class="picks-row-label down">▼ Short ideas ${tally(bears)}</div>` + bears.map((x) => card(x, "bear")).join("") : "");
+  $("#picksWrap .sec-head .muted").textContent = state.data.replay
+    ? `Top 4 buys and sells as the scanner ranked them at ${state.data.replay.time}, and how they did afterwards`
+    : "Highest-scoring stocks, ranked by signal strength and momentum";
+}
+
+// A top pick's result in time-machine mode: success/failure, best move after the chosen time, final result
+function pickOutcome(x) {
+  const o = x.outcome, buy = x.score > 0;
+  const verdict = o.status === "target" ? ["Success", "up", `Target hit ${o.at}`]
+    : o.status === "stop" ? ["Failure", "down", `Stop hit ${o.at}`]
+    : o.pts > 0 ? ["In profit", "up", o.status === "open" ? "Still open" : "No hit, closed"]
+    : ["In loss", "down", o.status === "open" ? "Still open" : "No hit, closed"];
+  const sign = (v) => (v > 0 ? "+" : "");
+  return `<div class="pk-out">
+    <div class="pk-verdict ${verdict[1]}"><b>${verdict[0]}</b><span>${verdict[2]}</span></div>
+    <div class="pk-row"><span>Max ${buy ? "rally" : "fall"}</span><b class="up">${sign(o.best_pts)}${fmt(o.best_pts)} pts</b><small>${pct(o.best)} · ${o.best_at}</small></div>
+    <div class="pk-row"><span>Result</span><b class="${cls(o.pts)}">${sign(o.pts)}${fmt(o.pts)} pts</b><small class="${cls(o.pnl)}">${pct(o.pnl)}</small></div>
+  </div>`;
 }
 
 function renderChips(rs) {
