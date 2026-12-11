@@ -400,25 +400,31 @@ def scan_smc_one(sym, df):
     return smc.scan_smc_one(sym, df)
 
 
+def scan_reversal_one(sym, df):
+    import reversal  # imported here: reversal uses helpers from this module
+    return reversal.scan_reversal_one(sym, df)
+
+
 # --------------------------------------------------------------------------
 # Cached scan runner
 # --------------------------------------------------------------------------
 
 _cache = {}
 _lock = threading.Lock()
-CACHE_TTL = {"intraday": 60, "swing": 900, "smc": 120}
-MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600, "smc": 30 * 60}  # older than this -> make the user wait for fresh data
+CACHE_TTL = {"intraday": 60, "swing": 900, "smc": 120, "reversal": 900}
+MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600, "smc": 30 * 60, "reversal": 6 * 3600}  # older than this -> make the user wait for fresh data
 BIG_UNIVERSE, BIG_TTL_FACTOR = 150, 5  # e.g. Nifty 500: refresh 5x less often so it doesn't hog the server
 _refreshing = set()
 _raw_cache = {}  # (mode, universe) -> (time, {ticker: candles}) from the last scan
 CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", scan_swing_one),
-          "smc": ("60d", "15m", scan_smc_one)}
+          "smc": ("60d", "15m", scan_smc_one), "reversal": ("2y", "1d", scan_reversal_one)}
+SHARE_DATA = {"reversal": "swing", "swing": "reversal"}  # same daily candles: reuse the other scan's download
 
 
 # Scan progress for the "scanning…" pop-up: key -> {state, since, done, total, expected, phase}
 _progress = {}
 _last_elapsed = {}  # key -> seconds the last scan took, for the time-remaining estimate
-SEC_PER_STOCK = {"intraday": 0.18, "swing": 0.18, "smc": 0.16, "backtest": 1.0}
+SEC_PER_STOCK = {"intraday": 0.18, "swing": 0.18, "smc": 0.16, "reversal": 0.18, "backtest": 1.0}
 
 
 def _expected(mode, universe):
@@ -529,7 +535,12 @@ def _compute_scan(mode, universe, key):
     symbols = UNIVERSES[universe]["symbols"]
     tickers = [s + ".NS" for s in symbols]
     t0 = time.time()
-    data = tracked_download(key, tickers, period, interval)
+    with _lock:
+        other = _raw_cache.get((SHARE_DATA.get(mode), universe))
+    if other and time.time() - other[0] < CACHE_TTL[mode]:
+        data = other[1]  # Swing and Reversal read the same daily candles: no second download
+    else:
+        data = tracked_download(key, tickers, period, interval)
     with _lock:
         _raw_cache[key] = (time.time(), data)  # the intraday "time machine" reuses these candles
     # A symbol whose last candle is older than everyone else's has stopped updating (renamed,
@@ -565,7 +576,7 @@ def _compute_scan(mode, universe, key):
         "indices": get_indices(),
         "results": results, "failed": failed, "outdated": outdated,
         # swing signals use today's unfinished daily candle while the market is open
-        "provisional": mode == "swing" and status == "open",
+        "provisional": mode in ("swing", "reversal") and status == "open",
     }
     if mode == "intraday":
         payload.update(_tm_info(data))

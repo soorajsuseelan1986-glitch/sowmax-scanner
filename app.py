@@ -171,7 +171,7 @@ def universes():
 
 @app.get("/api/scan/<mode>")
 def scan(mode):
-    if mode not in ("intraday", "swing", "smc"):
+    if mode not in ("intraday", "swing", "smc", "reversal"):
         abort(404)
     universe = request.args.get("universe", "nifty50")
     if universe not in UNIVERSES:
@@ -183,7 +183,7 @@ def scan(mode):
 def scan_progress():
     """Progress of a scan being computed, for the "scanning…" pop-up."""
     mode, universe = request.args.get("mode", "intraday"), request.args.get("universe", "nifty50")
-    if mode not in ("intraday", "swing", "smc", "backtest") or universe not in UNIVERSES:
+    if mode not in ("intraday", "swing", "smc", "reversal", "backtest") or universe not in UNIVERSES:
         abort(400)
     return jsonify(scanner.progress(mode, universe))
 

@@ -231,6 +231,36 @@ day's volume (20-day average, excluding today), and the footer notes that swing 
 
 **Signal:** score ≥ +4 → Strong Buy, ≥ +2 → Buy, ≤ −2 → Sell, ≤ −4 → Strong Sell.
 
+### Swing → Reversal setups (daily candles)
+The Swing tab has a switch: **📈 Trend setups** (the swing scan above) and **↩ Reversal setups**: stocks that fell
+too far, too fast and are **starting to turn up**. Link: `/?mode=reversal`. Code: [`reversal.py`](reversal.py).
+
+- A stock only qualifies once it is **stretched**: RSI(14) ≤ 35 in the last 5 days, or a close under the lower
+  Bollinger band, or 4+ ATR below its 20-day high. Then it scores a point for each sign of a turn (8 in all):
+  oversold · stretched · **at support** (200-day EMA, an older 60-day low or the 52-week low within 1 ATR) ·
+  **bullish RSI divergence** · **reversal candle** (hammer, bullish engulfing, morning star) · **momentum turning**
+  (MACD histogram rising below 0, or Stochastic crossing up from under 20) · **selling-climax volume** ·
+  **confirmed** (closed above yesterday's high).
+- **Strong Buy** = 5+ points, **Buy** = 3–4. **Stage**: *Setting up* (stretched, no turn yet) → *Turning*
+  (reversal candle or momentum turn) → *Confirmed*.
+- The plan is a **trigger**, not "buy now": **Buy above** today's high in the next 3 sessions (skip it if that
+  doesn't happen), stop below the lowest low of the last 5 days (1–3 ATR), target 2× the risk. The drawer also
+  shows the 20-day average as a first target. Qty uses the trigger price.
+- **Topping signs** (the mirror image: overbought, bearish divergence, shooting star …) are shown as a tag and in
+  the drawer, but **never as a Sell**: in the backtest, shorting tops lost money (see below). Use them to take profits.
+- Shares the daily candles with the Trend scan, so switching between the two is instant.
+- **Backtest** (5 years, 100 Nifty stocks, entry on the trigger, 15-day hold, 0.25% costs a trade):
+
+  | Version | Trades | Average |
+  |---|---|---|
+  | First draft (buy at next open, buys and sells) | 4,394 | −0.06R |
+  | Shorting tops while above the 200-day EMA | 1,866 | −0.12R |
+  | **Final rules (buy reversals, trigger entry)** | 1,856 of 2,770 signals triggered | **−0.01R** (about breakeven) |
+  | Strong Buy only | 165 | +0.00R |
+
+  Reversals are about breakeven on their own: use the list as a **watchlist** and add your own judgement
+  (market direction, news, the chart). Picking bottoms is harder than following trends.
+
 ## SMC scan (15-minute candles, Smart Money Concepts)
 The **SMC** tab reads market structure the way SMC traders mark charts, with fixed rules in [`smc.py`](smc.py)
 (so results are repeatable, and can differ a little from hand-drawn charts):
@@ -305,6 +335,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - Live intraday scan data `/api/scan/intraday?universe=nifty50` includes `as_of` (time of the newest candle, e.g.
   `"10:42"`), `as_of_day` and `tm_days` (days the time machine can replay)
 - SMC tab: `/?mode=smc`
+- Swing reversal setups: `/?mode=reversal` (data: `/api/scan/reversal?universe=nifty50`)
 - Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
 - Symbols the Chart tab knows: `/api/symbols`
@@ -319,6 +350,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `outlook.py` | Market outlook (likely up / sideways / down) for the Intraday tab and the time machine |
 | `replay.py` | Intraday time machine: the scan at a chosen time, and each plan's outcome afterwards |
 | `backtest.py` | Intraday backtest over the last month: trades in R after costs, tables by stop width, signal, time, side, tag |
+| `reversal.py` | Swing reversal scan: stretched stocks showing signs of turning up, with a buy-above trigger |
 | `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |

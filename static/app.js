@@ -39,7 +39,9 @@ const ICONS = {
 function symCell(x) {
   const sub = state.mode === "intraday"
     ? (x.rvol != null ? `Vol ${x.rvol.toFixed(1)}× avg` : "")
-    : state.mode === "smc" ? `${x.bias} structure` : `${x.trend} trend`;
+    : state.mode === "smc" ? `${x.bias} structure`
+    : state.mode === "reversal" ? (x.stage ? `Reversal · ${x.stage.toLowerCase()}` : x.tags.includes("Topping signs") ? "Topping signs" : `${x.trend} trend`)
+    : `${x.trend} trend`;
   return `<div class="symcell">${avatar(x.symbol)}<div><b>${x.symbol}</b><small>${sub}</small></div></div>`;
 }
 function rsiCell(x) {
@@ -77,6 +79,24 @@ const COLS = {
   ],
 };
 
+// Swing → Reversal setups: stocks stretched too far that show signs of turning up
+const STAGE_RANK = { Confirmed: 3, Turning: 2, "Setting up": 1 };
+const stageCell = (x) => (x.stage ? `<span class="stage st-${x.stage.split(" ")[0].toLowerCase()}">${x.stage}</span>`
+  : x.tags.includes("Topping signs") ? `<span class="stage st-top" title="Signs of a top. Information only: shorting tops lost money in the backtest">Topping signs</span>` : `<span class="muted">—</span>`);
+COLS.reversal = [
+  { k: "symbol", t: "Stock", r: symCell },
+  { k: "ltp", t: "Close", n: 1, r: (x) => fmt(x.ltp) },
+  { k: "chg", t: "1D", n: 1, r: (x) => chgPill(x.chg) },
+  { k: "chg_1m", t: "1M", n: 1, r: (x) => `<span class="${cls(x.chg_1m)}">${pct(x.chg_1m)}</span>` },
+  { k: "score", t: "Signal", r: signalCell },
+  { k: "stage", t: "Stage", v: (x) => STAGE_RANK[x.stage] || 0, r: stageCell },
+  { k: "tags", t: "Setups", r: tagsCell, cls: "tagcell", nosort: 1 },
+  { k: "rsi", t: "RSI", n: 1, r: rsiCell },
+  { k: "stretch", t: "Stretch", n: 1, r: (x) => (x.stretch == null ? "—" : `<span title="How far it moved from its 20-day high/low, in ATRs">${fmt(x.stretch, 1)} ATR</span>`) },
+  { k: "entry", t: "Buy above", n: 1, r: (x) => (x.entry == null ? `<span class="muted">—</span>` : `<b>${fmt(x.entry)}</b>`) },
+  { k: "sl", t: "Stop → Target", n: 1, r: planCell, cls: "plancell" },
+];
+
 const biasCls = (b) => (b === "Bullish" ? "up" : b === "Bearish" ? "down" : "muted");
 COLS.smc = [
   { k: "symbol", t: "Stock", r: symCell },
@@ -101,7 +121,7 @@ function tagsCell(x) {
 // ---------- "scanning…" pop-up ----------
 // Shown when a scan makes you wait more than a second: what's scanning, progress, time left, next auto-refresh.
 const sm = { timer: null, poll: null, hidden: false, t0: 0, key: null };
-const MODE_TXT = { intraday: "Intraday", swing: "Swing", smc: "SMC", backtest: "Backtest" };
+const MODE_TXT = { intraday: "Intraday", swing: "Swing", smc: "SMC", reversal: "Swing reversal", backtest: "Backtest" };
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)}s`);
 
 function nextRefreshText() {
@@ -311,6 +331,7 @@ function renderStats(rs) {
 function rank(a, b) {
   const m = (x) => (state.mode === "intraday" ? Math.abs(x.chg) + (x.rvol || 0)
     : state.mode === "smc" ? -(x.event_ago == null ? 999 : x.event_ago)  // fresher structure break first
+    : state.mode === "reversal" ? (STAGE_RANK[x.stage] || 0) + (x.stretch || 0) / 10
     : Math.abs(x.chg_1w || 0) + (x.adx || 0) / 10);
   return Math.abs(b.score) - Math.abs(a.score) || b.tags.length - a.tags.length || m(b) - m(a);
 }
@@ -326,7 +347,7 @@ function renderPicks(rs) {
         <div class="ring" style="--p:${p};--col:var(--${side === "bull" ? "up" : "down"})"><span>${x.score > 0 ? "+" : ""}${x.score}</span></div>
       </div>
       <div class="pick-px"><span class="num">₹${fmt(x.ltp)}</span>${x.outcome ? `<small class="muted">at ${state.data.replay.time}</small>` : chgPill(x.chg)}</div>
-      ${x.outcome && x.outcome.status ? pickOutcome(x) : `<div class="tags">${x.tags.slice(0, 3).map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("") || '<span class="muted" style="font-size:12px">Trend-following signal</span>'}</div>`}
+      ${x.outcome && x.outcome.status ? pickOutcome(x) : `<div class="tags">${x.tags.slice(0, 3).map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("") || '<span class="muted" style="font-size:12px">${state.mode === "reversal" ? "Reversal setup" : "Trend-following signal"}</span>'}</div>`}
     </button>`;
   };
   // Time machine: how each side's top picks did after the chosen time
@@ -667,7 +688,7 @@ function openDrawer(sym) {
   if (!x) return;
   $("#dAv").outerHTML = `<span class="avatar lg" id="dAv" style="--h:${hue(sym)}">${initials(sym)}</span>`;
   $("#dSym").textContent = sym;
-  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: "Intraday scan (5 min)", swing: "Swing scan (daily)", smc: "SMC scan (15 min)" }[state.mode]}</span>`;
+  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: "Intraday scan (5 min)", swing: "Swing scan (daily)", smc: "SMC scan (15 min)", reversal: `Swing reversal (daily)${x.stage ? " · " + x.stage : ""}` }[state.mode]}</span>`;
   $("#dPrice").innerHTML = `<span class="num">₹${fmt(x.ltp)}</span>${chgPill(x.chg)}`;
   $("#dChecks").innerHTML = x.checks.map((c) => {
     const k = c.v > 0 ? "u" : c.v < 0 ? "d" : "z";
@@ -677,7 +698,7 @@ function openDrawer(sym) {
   const side = x.score > 0 ? "Long" : x.score < 0 ? "Short" : null;
   const risk = x.sl != null ? Math.abs(x.entry - x.sl) : 0;
   $("#dPlan").innerHTML = side
-    ? `<div class="box"><div class="k">${side} entry</div><div class="v">${fmt(x.entry)}</div></div>
+    ? `<div class="box"><div class="k">${x.trigger ? "Buy above" : side + " entry"}</div><div class="v">${fmt(x.entry)}</div></div>
        <div class="box sl"><div class="k">Stop loss</div><div class="v down">${fmt(x.sl)}</div></div>
        <div class="box tg"><div class="k">Target</div><div class="v up">${fmt(x.target)}</div></div>
        <div class="rr"><div class="rr-bar"><i></i><i></i></div>
@@ -689,8 +710,8 @@ function openDrawer(sym) {
          <div><small>Capital used</small><b>${rupees(z.need)}</b></div>
          <p>Sized to risk ${size.risk}% of ${rupees(size.cap)}${size.lev > 1 ? ` with ${size.lev}× leverage` : ""}${z.capped ? ": <b>limited by capital</b>, so you risk less than that" : ""}. Change it with the ₹ button above the table. Costs not included.</p></div>` : ""; })()}
        ${x.outcome && x.outcome.status ? `<p class="note oc-note">Time machine (${state.data.replay.time}): ${outcomeCell(x)} · best ${pct(x.outcome.best)}, worst ${pct(x.outcome.worst)} along the way</p>` : ""}
-       <p class="note">${{ intraday: "Stop is set from the Supertrend line and ATR.", swing: "Stop is set from the 10-day swing low/high, kept within 1–3× ATR.", smc: "Stop is just beyond the nearest order block (or the last swing), kept within 0.5–3× ATR." }[state.mode]}</p>`
-    : `<p class="note">No clear direction, so there is no trade plan.</p>`;
+       <p class="note">${{ intraday: "Stop is set from the Supertrend line and ATR.", swing: "Stop is set from the 10-day swing low/high, kept within 1–3× ATR.", smc: "Stop is just beyond the nearest order block (or the last swing), kept within 0.5–3× ATR.", reversal: `Enter only if price trades <b>above ${fmt(x.entry)}</b> (today's high) in the next 3 sessions; otherwise skip it. Stop is below the lowest low of the last 5 days, kept within 1–3× ATR. A first target is the 20-day average (${fmt(x.mean)}).` }[state.mode]}</p>`
+    : `<p class="note">${state.mode === "reversal" ? (x.tags.includes("Topping signs") ? "Signs of a top. Information only, no short: in the 5-year backtest, shorting tops lost money. Consider taking profits if you hold it." : "Not stretched enough, or no sign of a turn yet, so there is no reversal trade.") : "No clear direction, so there is no trade plan."}</p>`;
   $("#dTags").innerHTML = x.tags.length ? x.tags.map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("") : `<span class="muted">None</span>`;
 
   $("#drawer").classList.add("open");
@@ -730,7 +751,7 @@ const TF_LABEL = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "30m": "30 min
 const TF_BARS = { "1m": 240, "5m": 150, "15m": 130, "30m": 120, "1h": 150, "1d": 130, "1wk": 120 };
 const chartCache = new Map();
 const prefs = (() => {
-  const def = { tf: { intraday: "5m", swing: "1d", smc: "15m" }, ind: { ma: true, vwap: true, st: true, bb: false, sig: true, lvl: true, plan: true, smc: true, smcx: false }, osc: "rsi" };
+  const def = { tf: { intraday: "5m", swing: "1d", smc: "15m", reversal: "1d" }, ind: { ma: true, vwap: true, st: true, bb: false, sig: true, lvl: true, plan: true, smc: true, smcx: false }, osc: "rsi" };
   try { const p = JSON.parse(localStorage.getItem("chartPrefs")); if (p) return { ...def, ...p, ind: { ...def.ind, ...p.ind }, tf: { ...def.tf, ...p.tf } }; } catch {}
   return def;
 })();
@@ -1325,7 +1346,7 @@ function loadChartTab(force) {
 // ---------- misc ----------
 function setAuto() {
   clearInterval(state.timer);
-  const sec = { swing: 900, smc: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
+  const sec = { swing: 900, reversal: 900, smc: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
   $("#autoLbl").textContent = `Auto ${sec < 120 ? sec + "s" : sec / 60 + "m"}`;
   state.autoSec = sec; state.autoStart = Date.now();  // for "next auto-refresh at …" in the pop-up
   if ($("#auto").checked) state.timer = setInterval(() => (state.mode === "chart" ? loadChartTab(true) : loadBusy ? null : load()), sec * 1000);  // skip if a scan is still running
@@ -1351,7 +1372,9 @@ function applyTheme(t) {
 
 function setMode(mode) {
   state.mode = mode;
-  $$(".mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === mode));
+  $$(".mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === (mode === "reversal" ? "swing" : mode)));
+  $("#swingSub").hidden = !["swing", "reversal"].includes(mode);
+  $$("#swingSub [data-m]").forEach((x) => x.classList.toggle("on", x.dataset.m === mode));
   const isMagic = mode === "magic", isChart = mode === "chart", noScan = isMagic || isChart;
   $("#magic").hidden = !isMagic;
   $("#chartTab").hidden = !isChart;
@@ -1375,6 +1398,16 @@ function bind() {
     setAuto();
     load();
   }));
+  $("#swingSub").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-m]");
+    if (!b || b.dataset.m === state.mode) return;
+    setMode(b.dataset.m);
+    state.tags.clear();
+    state.sort = { key: "score", dir: -1 };
+    const u = new URL(location.href); u.searchParams.set("mode", b.dataset.m); history.replaceState(null, "", u);
+    setAuto();
+    load();
+  });
   $("#refresh").addEventListener("click", () => load(true));
   $("#universe").addEventListener("change", (e) => { state.universe = e.target.value; state.tags.clear(); $("#bt").hidden = true; load(); });
   $("#auto").addEventListener("change", setAuto);
@@ -1445,7 +1478,7 @@ async function init() {
   try { t = localStorage.getItem("theme"); } catch {}
   document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const p = new URLSearchParams(location.search);
-  setMode(["swing", "magic", "smc", "chart"].includes(p.get("mode")) ? p.get("mode") : "intraday");
+  setMode(["swing", "reversal", "magic", "smc", "chart"].includes(p.get("mode")) ? p.get("mode") : "intraday");
   if (state.mode === "chart") ctInit(p);
   if (state.mode === "intraday" && p.get("at")) state.replay = { date: p.get("date") || "", time: p.get("at") };
   if (p.get("index")) mg.sel = p.get("index").toUpperCase();
