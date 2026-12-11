@@ -429,20 +429,31 @@ const colsFor = () => {
 };
 const DAY_FMT = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
 
+// Every selectable scan time: 09:20 (the 09:15 candle has finished) … 15:30, every 5 minutes.
+const TM_TIMES = (() => { const o = []; for (let m = 9 * 60 + 20; m <= 15 * 60 + 30; m += 5) o.push(`${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`); return o; })();
+const istToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+// last finished 5-min candle right now (e.g. 10:52 → "10:50")
+const istSlot = () => { const [h, m] = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour12: false }).split(":").map(Number); const t = h * 60 + m - (m % 5); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+
 function renderTm(d) {
   const r = d && d.replay;
+  const open = d && d.market && d.market.status === "open";
+  const day = r ? r.date : (d && d.as_of_day) || istToday();
+  // During the live market, today only offers the times that have already happened.
+  const live = open && day === istToday();
+  const upto = live ? istSlot() : "99:99";
+  const times = (r ? r.times : TM_TIMES).filter((t) => t <= upto);
+  const quick = ["09:20", "09:30", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00"].filter((t) => t <= upto);
+  if (live && times.length && !quick.includes(times[times.length - 1])) quick.push(times[times.length - 1]);  // the latest finished candle
+  $("#tmQuick").innerHTML = quick.map((t) => `<button class="chip ${r && r.time === t ? "on" : ""}" data-t="${t}">${t}${live && t === times[times.length - 1] ? " · latest" : ""}</button>`).join("")
+    + (live ? `<span class="tm-hint">Live market: today's scan at any time so far, with what happened since</span>` : "");
   $("#tmLive").classList.toggle("on", !r);
-  $("#tmQuick").innerHTML = ["09:20", "09:30", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00"]
-    .map((t) => `<button class="chip ${r && r.time === t ? "on" : ""}" data-t="${t}">${t}</button>`).join("");
-  if (r) {
-    $("#tmDate").innerHTML = r.days.map((x) => `<option value="${x}">${DAY_FMT(x)}</option>`).join("");
-    $("#tmDate").value = r.date;
-    $("#tmTime").innerHTML = r.times.map((x) => `<option value="${x}">${x}</option>`).join("");
-    $("#tmTime").value = r.time;
-  } else if (!$("#tmTime").options.length) {
-    $("#tmDate").innerHTML = `<option value="">Pick a day</option>`;
-    $("#tmTime").innerHTML = `<option value="">Pick a time</option>`;
-  }
+  $("#tmLive").innerHTML = !r && d && d.as_of ? `● Live · as at ${d.as_of}` : "● Live";
+  const days = r ? r.days : (d && d.tm_days) || [];
+  $("#tmDate").innerHTML = days.length ? days.map((x) => `<option value="${x}">${x === istToday() ? "Today · " : ""}${DAY_FMT(x)}</option>`).join("") : `<option value="">Pick a day</option>`;
+  $("#tmDate").value = days.includes(day) ? day : days[days.length - 1] || "";
+  $("#tmTime").innerHTML = `<option value="">Pick a time</option>` + times.map((x) => `<option value="${x}">${x}</option>`).join("");
+  $("#tmTime").value = r ? r.time : "";
   const s = r && r.summary;
   $("#tmSum").hidden = !r;
   if (!r) return;
@@ -604,7 +615,12 @@ function bindTm() {
   $("#tmBt").addEventListener("click", () => loadBacktest());
   $("#tmQuick").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) setReplay(null, b.dataset.t); });
   $("#tmTime").addEventListener("change", (e) => e.target.value && setReplay($("#tmDate").value, e.target.value));
-  $("#tmDate").addEventListener("change", (e) => e.target.value && setReplay(e.target.value, $("#tmTime").value || "09:20"));
+  $("#tmDate").addEventListener("change", (e) => {
+    if (!e.target.value) return;
+    let t = $("#tmTime").value || "09:20";
+    if (e.target.value === istToday() && t > istSlot()) t = istSlot() < "09:20" ? "09:20" : istSlot();  // not in the future
+    setReplay(e.target.value, t);
+  });
   $("#tmSum").addEventListener("click", (e) => {
     const b = e.target.closest("[data-oc]"); if (!b) return;
     state.oc = state.oc === b.dataset.oc ? "all" : b.dataset.oc;

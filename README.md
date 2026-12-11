@@ -174,6 +174,11 @@ The intraday list changes through the day. The **Time machine** bar above the In
 at any time, and what happened next:
 
 - Pick a **day** (the last 4 trading days) and a **time** (09:20 to 15:30, every 5 minutes, or the quick buttons).
+  The day and time boxes work straight from the live scan too.
+- **During the live market** the day list starts with **Today**, and today only offers times that have already
+  happened: the time box and quick buttons stop at the latest finished 5-minute candle (marked **· latest**), and
+  grow as the day goes on. Pick e.g. 09:30 to see today's 09:30 list and how each plan has done **so far**; it
+  updates with auto-refresh. The **● Live** button shows the time the live scan is **as at** (e.g. "Live · as at 10:42").
   Each stock is scanned using **only the 5-minute candles finished by then** (the 09:15 candle finishes at 09:20),
   so the list, signals, setups and trade plans are exactly what the scanner would have shown.
 - The **Outcome** column follows each trade plan through the rest of that day: **Target hit** or **Stop hit**

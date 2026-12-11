@@ -567,10 +567,24 @@ def _compute_scan(mode, universe, key):
         # swing signals use today's unfinished daily candle while the market is open
         "provisional": mode == "swing" and status == "open",
     }
+    if mode == "intraday":
+        payload.update(_tm_info(data))
     with _lock:
         _cache[key] = {"ts": time.time(), "data": payload}
         _last_elapsed[key] = round(time.time() - t0, 1)
     return payload
+
+
+def _tm_info(data):
+    """For the time machine bar on the live scan: the candle time the scan is 'as at', and the days it can replay."""
+    frames = [df for df in data.values() if df is not None and len(df)]
+    if not frames:
+        return {}
+    now = pd.Timestamp.now(tz=IST)
+    last = max(df.index[-1] for df in frames) + pd.Timedelta(minutes=5)  # end of the newest candle
+    days = sorted({d for df in frames for d in df.index.date})
+    return {"as_of": min(last, now).strftime("%H:%M"), "as_of_day": min(last, now).date().isoformat(),
+            "tm_days": [d.isoformat() for d in days[1:]]}  # the first day only serves as "yesterday"
 
 
 _idx_cache = {"ts": 0, "data": []}
