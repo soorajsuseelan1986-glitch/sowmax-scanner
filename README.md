@@ -233,7 +233,7 @@ day's volume (20-day average, excluding today), and the footer notes that swing 
 
 ### Swing → Reversal setups (daily candles)
 The Swing tab has a switch: **📈 Trend setups** (the swing scan above) and **↩ Reversal setups**: stocks that fell
-too far, too fast and are **starting to turn up**. Link: `/?mode=reversal`. Code: [`reversal.py`](reversal.py).
+too far, too fast and are **starting to turn up**, with a **fundamental score** for each. Link: `/?mode=reversal`. Code: [`reversal.py`](reversal.py).
 
 - A stock only qualifies once it is **stretched**: RSI(14) ≤ 35 in the last 5 days, or a close under the lower
   Bollinger band, or 4+ ATR below its 20-day high. Then it scores a point for each sign of a turn (8 in all):
@@ -246,8 +246,21 @@ too far, too fast and are **starting to turn up**. Link: `/?mode=reversal`. Code
 - The plan is a **trigger**, not "buy now": **Buy above** today's high in the next 3 sessions (skip it if that
   doesn't happen), stop below the lowest low of the last 5 days (1–3 ATR), target 2× the risk. The drawer also
   shows the 20-day average as a first target. Qty uses the trigger price.
-- **Topping signs** (the mirror image: overbought, bearish divergence, shooting star …) are shown as a tag and in
-  the drawer, but **never as a Sell**: in the backtest, shorting tops lost money (see below). Use them to take profits.
+- **Buy setups only.** Tops (overbought stocks ready to fall) aren't scanned: in the backtest, shorting them lost
+  money (see below).
+- **Fundamentals column (0–100)**: a stock that fell hard is a better bet if the business is still healthy. Six parts:
+  **profitable** (20: EPS > 0, margin ≥ 10% full) · **return on equity** (20: ≥ 18% full) · **debt** (15: debt/equity
+  ≤ 0.3 full; banks and finance use return on assets) · **growth** (20: revenue and earnings vs a year ago) ·
+  **cash flow** (15: operating and free cash flow positive; not for finance) · **valuation** (10: P/E ≤ 25 full).
+  Grade: **Strong** ≥ 75 · **Good** ≥ 55 · **Weak** ≥ 35 · **Poor** below. Negative equity scores 0 for ROE and debt,
+  and a profit margin over 40% outside finance counts as a likely one-off gain (half points).
+  Hover the pill for the parts; the drawer shows each part with its numbers and a plain-English verdict.
+  Each stock also gets a **"Strong / Good / Weak / Poor fundamentals"** tag, so you can filter with the chips, and
+  Top picks with the same score put the better business first. The score is information only: it doesn't change the
+  signal (there's no reliable history of past fundamentals to backtest it with).
+- Fundamentals data: Yahoo Finance. A snapshot of all Nifty 500 stocks is in `data/fundamentals.json` (refresh it on
+  your Mac with `python fundamentals.py`, about 2 minutes, then push). The server refreshes entries older than a week
+  in the background when Yahoo answers, and keeps the snapshot if Yahoo blocks it. It can lag the latest results.
 - Shares the daily candles with the Trend scan, so switching between the two is instant.
 - **Backtest** (5 years, 100 Nifty stocks, entry on the trigger, 15-day hold, 0.25% costs a trade):
 
@@ -350,13 +363,15 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `outlook.py` | Market outlook (likely up / sideways / down) for the Intraday tab and the time machine |
 | `replay.py` | Intraday time machine: the scan at a chosen time, and each plan's outcome afterwards |
 | `backtest.py` | Intraday backtest over the last month: trades in R after costs, tables by stop width, signal, time, side, tag |
-| `reversal.py` | Swing reversal scan: stretched stocks showing signs of turning up, with a buy-above trigger |
+| `reversal.py` | Swing reversal scan (buy setups only): stretched stocks showing signs of turning up, with a buy-above trigger |
+| `fundamentals.py` | Fundamental score 0–100 (profit, ROE, debt, growth, cash flow, P/E) from Yahoo; `python fundamentals.py` rebuilds `data/fundamentals.json` |
 | `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
 | `universe.py` | Loads the stock lists and company names from `data/`; index tickers; Chart tab index names (`CHART_INDICES`) |
 | `data/*.csv` | NSE's official Nifty 50 / Next 50 / 500 member files |
+| `data/fundamentals.json` | Fundamentals snapshot for the Nifty 500 (from Yahoo) |
 | `market_calendar.py` | NSE trading holidays |
 | `static/` | Frontend (`index.html`, `app.js`, `style.css`, `login.html`, `quotes.js`) |
 | `render.yaml` | Render deployment settings |

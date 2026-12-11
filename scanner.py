@@ -559,6 +559,17 @@ def _compute_scan(mode, universe, key):
             r = None
         (results.append(r) if r else failed.append(s))
 
+    if mode == "reversal":  # how healthy is the business behind the fall?
+        try:
+            import fundamentals
+            for r in results:
+                r["fund"] = fundamentals.score(r["symbol"])
+                if r["fund"]:
+                    r["tags"].append(f"{r['fund']['grade']} fundamentals")
+            fundamentals.refresh_later([r["symbol"] for r in results])
+        except Exception as e:  # the scan must not fail because of the fundamentals
+            print("fundamentals failed:", e)
+
     status, label = market_status()
     look = None
     if mode == "intraday":

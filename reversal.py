@@ -1,8 +1,7 @@
-"""Swing reversal scan (daily candles): stocks that have moved too far, too fast and are ready to turn.
+"""Swing reversal scan (daily candles): stocks that fell too far, too fast and are ready to turn UP.
 
-Bullish reversal = a stock that has fallen hard and shows signs of turning UP; bearish = the mirror
-image after a strong run-up. A stock only qualifies once it is STRETCHED (oversold / overbought or
-far from its 20-day high / low); then it scores one point per sign of a turn:
+A stock only qualifies once it is STRETCHED (oversold or far below its 20-day high); then it scores
+one point per sign of a turn (the bearish wording in brackets is kept for the helper, unused):
 
   1 Oversold / Overbought   RSI(14) at or past 35 / 65 in the last 5 days
   2 Stretched               closed outside the 2-sigma Bollinger band in the last 3 days, or 4+ ATR
@@ -19,11 +18,12 @@ far from its 20-day high / low); then it scores one point per sign of a turn:
   8 Confirmed               today closed above yesterday's high (below yesterday's low)
 
 Stage: Setting up (stretched, no turn yet) -> Turning (reversal candle or momentum turn) ->
-Confirmed (8). Plan: ENTRY TRIGGER above today's high (below today's low for a sell), stop just
-beyond the extreme of the last 5 days (kept within 1-3 ATR), target 2x the risk.
+Confirmed (8). Plan: ENTRY TRIGGER above today's high, stop just below the lowest low of the last
+5 days (kept within 1-3 ATR), target 2x the risk.
 
-Signal: 5+ points = Strong Buy, 3-4 = Buy. Tops (the bearish mirror) are scored and explained but
-never a Sell: in the 5-year backtest shorting them lost money, so they get a "Topping signs" tag.
+Signal: 5+ points = Strong Buy, 3-4 = Buy. BUY SETUPS ONLY: the bearish mirror (shorting tops) lost
+money in the 5-year backtest, so it isn't scanned. Each stock also gets a fundamental score
+(fundamentals.py): a stock that fell hard is a better bet if the business is still healthy.
 """
 import numpy as np
 import pandas as pd
@@ -180,17 +180,11 @@ def evaluate(sym, f, live_frac=1.0):
         return None
     c = f["Close"].values
     ltp, a = c[-1], f["atr"].values[-1]
-    res = {}
-    for side in (1, -1):
-        checks, tags, ok, bits, dist = _side_checks(side, f, live_frac)
-        res[side] = (sum(abs(x["v"]) for x in checks) if ok else 0, checks, tags, bits, dist)  # not stretched -> 0
-    # Buy reversals are the signal. Sell reversals (tops) lost money in the 5-year backtest even in
-    # downtrends (-0.06 to -0.15R a trade), so a top is information only: a "Topping signs" tag, never a Sell.
-    side = 1 if res[1][0] >= 3 or res[1][0] >= res[-1][0] else -1
-    score, checks, tags, (candle, turning, confirmed), dist = res[side]
-    signed = score if side > 0 else 0
-    if side < 0 and score >= 3:
-        tags = ["Topping signs"] + tags
+    # Buy setups only: sell reversals (tops) lost money in the 5-year backtest (-0.06 to -0.15R a trade).
+    side = 1
+    checks, tags, ok, (candle, turning, confirmed), dist = _side_checks(side, f, live_frac)
+    score = sum(abs(x["v"]) for x in checks) if ok else 0  # not stretched -> no reversal setup
+    signed = score
     sig = _signal(signed)
     stage = None
     if sig != "Neutral":
