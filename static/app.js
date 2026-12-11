@@ -58,6 +58,7 @@ const COLS = {
     { k: "ltp", t: "LTP", n: 1, r: (x) => fmt(x.ltp) },
     { k: "chg", t: "Change", n: 1, r: (x) => chgPill(x.chg) },
     { k: "score", t: "Signal", r: signalCell },
+    { k: "since", t: "Since", v: (x) => x.since || null, r: sinceCell },
     { k: "tags", t: "Setups", r: tagsCell, cls: "tagcell", nosort: 1 },
     { k: "vwapd", t: "vs VWAP", n: 1, v: (x) => (x.vwap ? (x.ltp / x.vwap - 1) * 100 : null), r: (x) => { const d = x.vwap ? (x.ltp / x.vwap - 1) * 100 : null; return `<span class="${cls(d)}">${pct(d)}</span>`; } },
     { k: "rsi", t: "RSI", n: 1, r: rsiCell },
@@ -118,6 +119,15 @@ COLS.smc = [
 function signalCell(x) {
   const bars = x.checks.map((c) => `<i class="${c.v > 0 ? "u" : c.v < 0 ? "d" : ""}"></i>`).join("");
   return `<span class="sig"><span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="meter" title="Score ${x.score}/${x.max_score}">${bars}</span></span>`;
+}
+// Intraday: since when the current signal has held today (e.g. Strong Buy since 09:45)
+function sinceCell(x) {
+  if (!x.since) return `<span class="muted">—</span>`;
+  const mins = x.since_bars * 5;
+  const dur = mins >= 60 ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m` : `${mins}m`;
+  const fresh = x.since_bars <= 3 && x.signal !== "Neutral";
+  return `<span class="since ${fresh ? "fresh" : ""}" title="${x.signal} since the ${x.since} candle (${dur})${x.since_from ? `; before that: ${x.since_from}` : "; held since the open"}">
+    <b>${x.since}</b><small>${fresh ? "new · " : ""}${dur}${x.since_from ? ` · was ${x.since_from}` : " · since open"}</small></span>`;
 }
 function tagsCell(x) {
   return `<div class="tags">${x.tags.map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("")}</div>`;
@@ -348,7 +358,7 @@ function renderPicks(rs) {
     const p = Math.round((Math.abs(x.score) / x.max_score) * 100);
     return `<button class="pick ${side}" data-s="${x.symbol}">
       <div class="pick-top">
-        <div class="pick-id">${avatar(x.symbol)}<div><b>${x.symbol}</b><small class="${side === "bull" ? "up" : "down"}">${x.signal}</small></div></div>
+        <div class="pick-id">${avatar(x.symbol)}<div><b>${x.symbol}</b><small class="${side === "bull" ? "up" : "down"}">${x.signal}${x.since ? ` · since ${x.since}` : ""}</small></div></div>
         <div class="ring" style="--p:${p};--col:var(--${side === "bull" ? "up" : "down"})"><span>${x.score > 0 ? "+" : ""}${x.score}</span></div>
       </div>
       <div class="pick-px"><span class="num">₹${fmt(x.ltp)}</span>${x.outcome ? `<small class="muted">at ${state.data.replay.time}</small>` : chgPill(x.chg)}</div>
@@ -705,7 +715,7 @@ function openDrawer(sym) {
   if (!x) return;
   $("#dAv").outerHTML = `<span class="avatar lg" id="dAv" style="--h:${hue(sym)}">${initials(sym)}</span>`;
   $("#dSym").textContent = sym;
-  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: "Intraday scan (5 min)", swing: "Swing scan (daily)", smc: "SMC scan (15 min)", reversal: `Swing reversal (daily)${x.stage ? " · " + x.stage : ""}` }[state.mode]}</span>`;
+  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: `Intraday scan (5 min)${x.since ? ` · ${x.signal} since ${x.since}` : ""}`, swing: "Swing scan (daily)", smc: "SMC scan (15 min)", reversal: `Swing reversal (daily)${x.stage ? " · " + x.stage : ""}` }[state.mode]}</span>`;
   $("#dPrice").innerHTML = `<span class="num">₹${fmt(x.ltp)}</span>${chgPill(x.chg)}`;
   $("#dChecks").innerHTML = x.checks.map((c) => {
     const k = c.v > 0 ? "u" : c.v < 0 ? "d" : "z";

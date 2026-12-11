@@ -143,6 +143,16 @@ and **never closer than 0.6% of the price** (`MIN_STOP_PCT`). Target = 2× risk 
 backtest: tighter stops sit inside normal 5-minute noise and lost the most (−0.18R a trade with no floor vs −0.10R
 with 0.6%, Nifty 50, 12 Nov – 10 Dec 2026).
 
+### Signal since (Since column)
+Each intraday stock shows **since when its current signal has held today**, e.g. **Strong Buy · since 09:45**:
+the time (end of the 5-minute candle where it started), how long it has held, and what it was before
+("was Buy", or "since open"). Signals that appeared in the last 3 candles are marked **new** in the brand colour.
+Sort the column to see the freshest or the longest-running signals. Top-pick cards and the drawer show it too, and it
+works in the time machine (since when, as at the chosen time).
+How: the same 6 checks are worked out for every 5-minute candle of the day at once, then the app walks back from
+the latest candle to where the signal last changed. Checked against re-running the full scan at every candle: same
+time for all 50 Nifty stocks. A candle still forming shows the current time instead of its end.
+
 ### Position size (Qty column)
 The **₹ button** above the table sets your **capital**, **risk per trade %** and **leverage** (kept in your browser;
 default ₹1,00,000 · 1% · 1×). Every tab then shows a **Qty** column:

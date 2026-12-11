@@ -188,6 +188,30 @@ def intraday_plan(ltp, score, st, st_dir, a, min_stop=None):
     return ltp - side * dist, ltp + side * REWARD_RISK * dist
 
 
+def _signal_since(df, today, pdh, pdl):
+    """When did the current intraday signal start today? The same 6 checks as scan_intraday_one,
+    worked out for every 5-min candle of the day at once; then walk back from the latest candle to
+    where the signal last changed. Returns (end time of the first candle of that run "HH:MM",
+    number of candles, the signal before it or None if it held since the open)."""
+    t = df[df["date"] == today]
+    c = t["Close"]
+    tp = (t["High"] + t["Low"] + t["Close"]) / 3
+    vw = ((tp * t["Volume"]).cumsum() / t["Volume"].cumsum().replace(0, np.nan)).fillna(tp)
+    orh = t["High"].iloc[:3].cummax().reindex(t.index).ffill()  # 15-min range (still forming before 09:30)
+    orl = t["Low"].iloc[:3].cummin().reindex(t.index).ffill()
+    sgn = lambda bull, bear: np.where(bull, 1, np.where(bear, -1, 0))
+    score = (sgn(c > vw, c < vw) + sgn(t["ema9"] > t["ema21"], t["ema9"] < t["ema21"])
+             + sgn(t["st_dir"] == 1, t["st_dir"] == -1) + sgn(t["rsi"] > 55, t["rsi"] < 45)
+             + sgn(c > orh, c < orl) + sgn(c > pdh, c < pdl))
+    sigs = [_signal(x, 6) for x in score]
+    k = len(sigs) - 1
+    while k > 0 and sigs[k - 1] == sigs[-1]:
+        k -= 1
+    at = min(t.index[k] + pd.Timedelta(minutes=5), pd.Timestamp.now(tz=IST))  # a candle still forming: "now", not its future end
+    return (at.strftime("%H:%M"), len(sigs) - k,
+            sigs[k - 1] if k > 0 else None, int(score[-1]))
+
+
 def scan_intraday_one(sym, df, min_stop=None):
     if len(df) < 30:
         return None
@@ -273,6 +297,12 @@ def scan_intraday_one(sym, df, min_stop=None):
         tags.append("Gap Down")
 
     sl, tgt = intraday_plan(ltp, score, last["st"], last["st_dir"], last["atr"], min_stop)
+    try:
+        since, since_bars, before, chk_score = _signal_since(df, today, pdh, pdl)
+        if chk_score != score:  # must agree with the checks above; if not, don't show a wrong time
+            since = since_bars = before = None
+    except Exception:
+        since = since_bars = before = None
 
     return {
         "symbol": sym, "ltp": _r(ltp), "chg": _r((ltp - pdc) / pdc * 100),
@@ -282,6 +312,7 @@ def scan_intraday_one(sym, df, min_stop=None):
         "tags": tags, "checks": checks,
         "entry": _r(ltp) if sl else None, "sl": _r(sl), "target": _r(tgt),
         "trend": "Up" if last["st_dir"] == 1 else "Down",
+        "since": since, "since_bars": since_bars, "since_from": before,  # current signal held since this candle
     }
 
 
