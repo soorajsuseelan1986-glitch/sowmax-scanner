@@ -302,6 +302,8 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
   Groww sample rows (no keys). Use it when a chart looks wrong.
 - Intraday time machine: `/?mode=intraday&at=09:20&date=2026-12-10` (leave out `date` for the latest day)
 - Intraday backtest: `/?mode=intraday&bt=1` (data: `/api/backtest?universe=nifty50`)
+- Live intraday scan data `/api/scan/intraday?universe=nifty50` includes `as_of` (time of the newest candle, e.g.
+  `"10:42"`), `as_of_day` and `tm_days` (days the time machine can replay)
 - SMC tab: `/?mode=smc`
 - Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
@@ -375,6 +377,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | No stocks after the "Scanning…" pop-up closes | Read the line at the bottom of the page. **"Scan failed: HTTP 500"** is a server error: check the Render logs. **"HTTP 401"** means the login expired; the page now sends you to the login screen by itself. A failed scan is retried once automatically, and the table explains what went wrong instead of staying blank. Set `SECRET_KEY` on Render so a restart doesn't log you out. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
+| Time machine: a later time today isn't in the list | During market hours today only lists times that have passed (up to the latest finished 5-min candle). It grows by itself with auto-refresh, or press Scan now. |
 | Time machine: an older day isn't in the list | Only the last 4 trading days are kept (the intraday data covers 5 days, and each replay needs the day before for previous-day high/low). |
 | Scans slow while a backtest runs | Fixed: the backtest now runs in the background and pauses for scans. If scans are still slow, read the footer ("scanned in …s"): on Render's free plan Nifty 500 takes minutes; Nifty 50 should take seconds. |
 | Time machine is slow the first time on Nifty 500 | It downloads the day's 5-min candles for all 500 stocks once (about a minute). After that, every time and day is instant. |
