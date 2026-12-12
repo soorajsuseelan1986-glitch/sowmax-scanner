@@ -394,8 +394,15 @@ strikes, risk and reward. Claude (AI) then explains the trade in plain English. 
 **Premiums:** live from Groww when connected (each leg's IV is worked out from its live price). Otherwise they are
 Black-Scholes estimates with India VIX as IV, so check live prices in your broker. Lot size is live from Groww, else 65.
 
-**AI write-up:**
+**AI write-up (optional, off until a key is added):**
 - Needs `ANTHROPIC_API_KEY` on Render. Without it, everything else still works and the box says how to turn it on.
+- To get a key:
+  1. Sign in at console.anthropic.com (separate from a claude.ai subscription).
+  2. Add a little credit under **Settings → Billing**.
+  3. Create a key under **Settings → API Keys** and copy it; it is shown only once.
+  4. In Render → Environment, add `ANTHROPIC_API_KEY`, then **Save, rebuild, and deploy**.
+  - Set a monthly cap under **Settings → Limits** if you like.
+  - If the key ever leaks, delete it in the Console and replace it on Render.
 - Claude only explains the engine's numbers; it doesn't pick the trade.
 - One write-up per trade idea is cached for 15 minutes, so refreshing doesn't cost more.
 - Uses `claude-opus-5-5` at low effort. If that model declines, a server-side fallback to another model writes it.
@@ -501,6 +508,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Options Strategy: "AI write-up is off" | Add `ANTHROPIC_API_KEY` in Render → Environment, then Save, rebuild and deploy. |
 | Options Strategy: "The ANTHROPIC_API_KEY was rejected" | The key is wrong or was revoked. Create a new one at console.anthropic.com and replace it on Render. |
 | Options Strategy: premiums differ from my broker | Without Groww they are estimates (Black-Scholes with India VIX). Connect Groww for live premiums. |
+| Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
 | Time machine: a later time today isn't in the list | During market hours today only lists times that have passed (up to the latest finished 5-min candle). It grows by itself with auto-refresh, or press Scan now. |
