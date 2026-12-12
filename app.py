@@ -18,6 +18,7 @@ import feeds  # noqa: E402
 import groww_data  # noqa: E402
 import magic  # noqa: E402
 import scanner  # noqa: E402
+import strategy  # noqa: E402
 from scanner import chart_data, run_scan  # noqa: E402
 from universe import UNIVERSES  # noqa: E402
 
@@ -286,6 +287,30 @@ def magic_detail(key):
         abort(503)
     return jsonify(data)
 
+
+@app.get("/api/strategy")
+def strategy_view():
+    """NIFTY option strategy picked from the market view, with strikes, risk-reward and payoff."""
+    from scanner import get_indices, market_status
+    status, label = market_status()
+    try:
+        data = strategy.get()
+    except Exception as e:
+        print("strategy failed:", type(e).__name__, e)
+        data = None
+    if not data:
+        return jsonify({"error": "NIFTY data isn't available right now. Try again in a minute."}), 503
+    return jsonify({**data, "ai": strategy.ai_available(), "bar": get_indices(),
+                    "market": {"status": status, "label": label}})
+
+
+@app.post("/api/strategy/ai")
+def strategy_ai():
+    """Claude's plain-English write-up of the current strategy (cached 15 min per trade idea)."""
+    data = strategy.get()
+    if not data:
+        return jsonify({"error": "NIFTY data isn't available right now."}), 503
+    return jsonify(strategy.write_up(data))
 
 
 def _warm_up():

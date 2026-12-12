@@ -53,6 +53,8 @@ The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml
 | `HOLIDAYS` | optional | Extra NSE holidays, `YYYY-MM-DD` comma-separated (see Market holidays) |
 | `MIN_STOP_PCT` | optional | Smallest intraday stop, % of price (default `0.6`; see Backtest) |
 | `BACKTEST_COST_PCT` | optional | Round-trip costs taken off each backtest / time-machine trade, % (default `0.08`) |
+| `ANTHROPIC_API_KEY` | optional | Turns on the AI write-up in the Options Strategy tab (key from console.anthropic.com; billed per use) |
+| `STRATEGY_AI_MODEL` | optional | Claude model for that write-up (default `claude-opus-5-5`) |
 
 Never put these values in the code: the GitHub repo is public. After changing them, click **Save, rebuild, and deploy**.
 
@@ -315,6 +317,7 @@ equal highs/lows (EQH/EQL) and the 50% equilibrium line. It's on by default in t
 Cache: 2 minutes (10 minutes for Nifty 500). A Nifty 500 SMC scan downloads 60 days of 15-min candles per stock.
 
 ## Chart tab (any index or stock)
+This tab has its own controls, so the top-right **Scan now** and **Auto** are hidden here; the index cards still load.
 1. Open the **Chart** tab. It asks **"Which chart?"**: type `NIFTY`, `BANKNIFTY`, `SENSEX`, `NIFTYIT`, `INDIAVIX` or any
    Nifty 500 stock (suggestions appear as you type; `BANK NIFTY`, `NIFTY 50` and `VIX` also work). Quick buttons show
    the three indices and your last 6 charts.
@@ -335,6 +338,7 @@ Cache: 2 minutes (10 minutes for Nifty 500). A Nifty 500 SMC scan downloads 60 d
 - Index names and their data tickers are in `CHART_INDICES` in `universe.py`.
 
 ## Magic Indicator (index options)
+The top-right button reads **Refresh** on this tab (it reloads the Magic data; there's no stock scan here).
 Open the **Magic Indicator** tab, then click NIFTY, BANK NIFTY or SENSEX.
 
 1. **Magic score (−100 to +100)** on 5-min index candles. Weights: Supertrend 35, EMA 9/21 25,
@@ -356,11 +360,53 @@ Labels show **live LTP** / **live premiums from Groww**.
 come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type your broker's LTP into
 **Your broker's LTP** to rescale Buy/SL/Targets.
 
+## Options Strategy (NIFTY)
+Open the **Options Strategy** tab. The engine reads the market, picks a NIFTY option strategy and works out the
+strikes, risk and reward. Claude (AI) then explains the trade in plain English. The top-right button reads **Refresh**.
+
+1. **Market score (−100 to +100)** = 60% daily trend + 40% intraday Magic score.
+   - Daily trend: Nifty above its 20-day EMA (±25), 20 EMA above 50 EMA (±25), RSI above 55 / below 45 (±20),
+     MACD histogram (±15), 5-day move beyond ±0.5% (±15).
+   - Volatility: India VIX, and where it sits in its own 1-year range. **High** = 65th percentile or more, or VIX ≥ 18.
+     **Low** = 30th percentile or less with VIX under 14.
+2. **Strategy**
+
+   | Market score | Strategy |
+   |---|---|
+   | +45 or more | Bull Call Spread (Bull Put Spread if VIX is high) |
+   | +15 to +44 | Bull Put Spread |
+   | −14 to +14 | Iron Condor (Long Strangle if VIX is low and the daily range is tightening, ATR10/ATR50 < 0.75) |
+   | −15 to −44 | Bear Call Spread |
+   | −45 or less | Bear Put Spread (Bear Call Spread if VIX is high) |
+
+3. **Expiry:** the nearest NIFTY weekly. On expiry day it uses the next week's.
+4. **Strikes** come from the expected move to expiry (spot × IV × √time). Several strike pairs are tried, then:
+   - **Debit spreads** (you pay): the first one that pays at least 1.5× the risk.
+   - **Credit spreads and the condor** (you receive): risk at most 3× the reward and at least a 60% chance of profit.
+     Among those, the highest chance of profit wins.
+5. **Numbers per lot:** credit or debit, max profit, max loss, reward : risk, chance of profit at expiry (from IV),
+   and breakevens. A payoff chart shows P&L at expiry and today, with the expected range shaded.
+6. **Trade plan:**
+   - Credit trades: book at 50% of the credit. Stop when the loss equals the credit, or on a close beyond the sold strike.
+   - Debit trades: book at 70% of max profit (at most 1.5× the debit). Stop at half the debit.
+   - Both: close by the day before expiry.
+
+**Premiums:** live from Groww when connected (each leg's IV is worked out from its live price). Otherwise they are
+Black-Scholes estimates with India VIX as IV, so check live prices in your broker. Lot size is live from Groww, else 65.
+
+**AI write-up:**
+- Needs `ANTHROPIC_API_KEY` on Render. Without it, everything else still works and the box says how to turn it on.
+- Claude only explains the engine's numbers; it doesn't pick the trade.
+- One write-up per trade idea is cached for 15 minutes, so refreshing doesn't cost more.
+- Uses `claude-opus-5-5` at low effort. If that model declines, a server-side fallback to another model writes it.
+- Data: `/api/strategy` (GET) and `/api/strategy/ai` (POST).
+
 ---
 
 ## Links
 - Swing mode, one stock: `/?mode=swing&stock=RELIANCE`
 - Data-feed status: `/api/feed` (`"source":"groww"` and `"connected":true` = live)
+- Index cards and market status only: `/api/header` (used by the Chart tab)
 - Chart diagnostics: `/api/debug/chart/TITAN?tf=5m`. Shows candle count, order, duplicates, empty values and raw
   Groww sample rows (no keys). Use it when a chart looks wrong.
 - Intraday time machine: `/?mode=intraday&at=09:20&date=2026-12-10` (leave out `date` for the latest day)
@@ -374,6 +420,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
 - Symbols the Chart tab knows: `/api/symbols`
 - Magic Indicator: `/?mode=magic&index=NIFTY`
+- Options Strategy: `/?mode=options` (data: `/api/strategy`)
 - Magic chart full-screen in its own tab: `/?mode=magic&index=NIFTY&full=1`
 
 ## Project files
@@ -388,6 +435,7 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 | `fundamentals.py` | Fundamental score 0–100 (profit, ROE, debt, growth, cash flow, P/E) from Yahoo; `python fundamentals.py` rebuilds `data/fundamentals.json` |
 | `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
+| `strategy.py` | Options Strategy: market view, strategy choice, strikes, payoff, risk-reward, chance of profit; optional Claude write-up |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
 | `universe.py` | Loads the stock lists and company names from `data/`; index tickers; Chart tab index names (`CHART_INDICES`) |
@@ -412,6 +460,9 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
   Charts never wait for a running scan.
 
 ## Look and theme
+**On phones** every card fits the screen width: the stock drawer's checklist, trade plan and position box shrink to
+fit (the position box becomes a 2 × 2 grid), and the index cards' mini charts sit below the price instead of over it.
+
 **Midnight Gold.** Dark mode (the default on dark-mode devices): deep navy with a gold → amber brand gradient and a
 soft-blue third accent. Light mode: warm ivory with darker gold, orange and green, checked for contrast. The sun/moon
 button in the top bar switches between them, and the choice is remembered per browser.
@@ -447,6 +498,9 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Reversal: fundamentals look out of date | Yahoo can lag quarterly results by a few weeks. The server refreshes entries older than a week in the background; if Yahoo blocks Render, rebuild the snapshot on your Mac (`python fundamentals.py`) and push. The drawer shows the "as of" date. |
 | Intraday: Since shows "—" | Rare: the per-candle check disagreed with the scan's score, so no time is shown rather than a wrong one. It clears on the next refresh. |
 | Intraday: a Since time is the current minute | That signal appeared on the candle still forming; the time moves to the candle's end once it finishes. |
+| Options Strategy: "AI write-up is off" | Add `ANTHROPIC_API_KEY` in Render → Environment, then Save, rebuild and deploy. |
+| Options Strategy: "The ANTHROPIC_API_KEY was rejected" | The key is wrong or was revoked. Create a new one at console.anthropic.com and replace it on Render. |
+| Options Strategy: premiums differ from my broker | Without Groww they are estimates (Black-Scholes with India VIX). Connect Groww for live premiums. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
 | Time machine: a later time today isn't in the list | During market hours today only lists times that have passed (up to the latest finished 5-min candle). It grows by itself with auto-refresh, or press Scan now. |

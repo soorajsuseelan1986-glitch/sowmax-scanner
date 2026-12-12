@@ -199,6 +199,7 @@ let loadSeq = 0, loadBusy = false;
 
 async function load(force = false, quiet = false, retry = 0) {
   if (state.mode === "magic") return loadMagic();
+  if (state.mode === "options") return loadStrategy(force);
   if (state.mode === "chart") return loadChartTab(force);
   clearTimeout(staleTimer);
   if (!quiet) stalePolls = 0;
@@ -251,7 +252,7 @@ async function load(force = false, quiet = false, retry = 0) {
     if (!quiet && my === loadSeq) {
       loadBusy = false;
       btn.disabled = false;
-      btn.querySelector("span").textContent = state.mode === "magic" ? "Refresh" : "Scan now";
+      btn.querySelector("span").textContent = ["magic", "options"].includes(state.mode) ? "Refresh" : "Scan now";
       $("#loading").hidden = true;
       scanModalStop();
     }
@@ -273,7 +274,7 @@ function safe(name, fn) {
 function renderClosedNote() {
   const m = state.market, box = $("#closedNote");
   const d = state.data;
-  const live = ["intraday", "smc", "magic"].includes(state.mode) && !(state.mode === "intraday" && state.replay);
+  const live = ["intraday", "smc", "magic", "options"].includes(state.mode) && !(state.mode === "intraday" && state.replay);
   if (!m || m.status === "open" || !live) { box.hidden = true; return; }
   const day = d && d.as_of_day ? DAY_FMT(d.as_of_day) : "the last trading day";
   const what = m.status === "pre" ? "Pre-open (9:00–9:15)" : m.label;
@@ -1402,7 +1403,7 @@ function loadChartTab(force) {
 // ---------- misc ----------
 function setAuto() {
   clearInterval(state.timer);
-  const sec = { swing: 900, reversal: 900, smc: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
+  const sec = { swing: 900, reversal: 900, smc: 120, options: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
   $("#autoLbl").textContent = `Auto ${sec < 120 ? sec + "s" : sec / 60 + "m"}`;
   state.autoSec = sec; state.autoStart = Date.now();  // for "next auto-refresh at …" in the pop-up
   if ($("#auto").checked) state.timer = setInterval(() => (state.mode === "chart" ? loadChartTab(true) : loadBusy ? null : load()), sec * 1000);  // skip if a scan is still running
@@ -1412,6 +1413,167 @@ function moveIndicator() {
   const a = $(".mode.active"), ind = $("#modeInd");
   ind.style.width = `${a.offsetWidth}px`;
   ind.style.transform = `translateX(${a.offsetLeft - 5}px)`;
+}
+
+// ---------- Options Strategy (NIFTY) ----------
+const os_ = { data: null, ai: null, aiBusy: false };
+const INR = (v, d = 0) => (v == null ? "—" : "₹" + Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d }));
+const PTS = (v) => Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+
+async function loadStrategy(force = false) {
+  const btn = $("#refresh");
+  btn.disabled = true; btn.querySelector("span").textContent = "Loading…";
+  try {
+    const r = await fetch("/api/strategy");
+    if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search); return; }
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
+    if (state.mode !== "options") return;
+    const sameIdea = os_.data && aiKey(os_.data) === aiKey(d);
+    os_.data = d;
+    if (!sameIdea) os_.ai = null;
+    state.market = d.market;
+    renderHeader({ indices: d.bar || [], market: d.market });
+    renderClosedNote();
+    renderStrategy();
+    $("#foot").textContent = `Options Strategy · ${d.source === "live" ? "live premiums from " + (FEED_TXT[d.feed] || d.feed) : "premiums estimated (Black-Scholes, India VIX)"} · updated ${new Date().toLocaleTimeString("en-IN")}`;
+    if (d.ai && !os_.ai && force !== "noai") loadStrategyAi();
+  } catch (e) {
+    $("#osBody").innerHTML = `<div class="card os-err">Couldn't build a strategy: ${esc(e.message)}. Press <b>Refresh</b> to try again.</div>`;
+    $("#foot").textContent = `Options Strategy failed: ${e.message}`;
+  } finally {
+    btn.disabled = false; btn.querySelector("span").textContent = "Refresh";
+  }
+}
+
+function aiKey(d) { return d.expiry + d.strategy.id + d.legs.map((l) => l.action + l.strike + l.kind).join(","); }
+
+async function loadStrategyAi() {
+  if (os_.aiBusy) return;
+  os_.aiBusy = true; os_.ai = { busy: true }; renderAiBox();
+  try {
+    const r = await fetch("/api/strategy/ai", { method: "POST" });
+    os_.ai = await r.json();
+  } catch (e) {
+    os_.ai = { error: `Couldn't reach the server (${e.message}).` };
+  } finally {
+    os_.aiBusy = false; renderAiBox();
+  }
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function renderAiBox() {
+  const box = $("#osAi"); if (!box) return;
+  const d = os_.data, a = os_.ai;
+  let body;
+  if (!d.ai) body = `<p class="muted">AI write-up is off. Add <code>ANTHROPIC_API_KEY</code> in the Render environment to turn it on. The strategy and numbers above work without it.</p>`;
+  else if (!a || a.busy) body = `<p class="os-ai-wait"><span class="spin"></span> Claude is writing the explanation…</p>`;
+  else if (a.error) body = `<p class="muted">${esc(a.error)}</p><button class="btn ghost sm" id="osAiRetry">Try again</button>`;
+  else body = a.text.split(/\n\s*\n|\n(?=[A-Z][a-z ]+:)/).filter((p) => p.trim()).map((p) => {
+    const m = p.trim().match(/^([A-Z][A-Za-z ]{2,20}):\s*(.*)$/s);
+    return m ? `<p><b>${esc(m[1])}:</b> ${esc(m[2])}</p>` : `<p>${esc(p.trim())}</p>`;
+  }).join("");
+  box.innerHTML = `<h3>✦ AI explanation</h3>${body}${a && a.text ? `<small class="muted">Written by Claude from the numbers on this page. Not investment advice.</small>` : ""}`;
+  const rb = $("#osAiRetry"); if (rb) rb.onclick = () => { os_.ai = null; loadStrategyAi(); };
+}
+
+function payoffSvg(p, lot) {
+  const W = 640, H = 260, L = 58, R = 12, T = 14, B = 30;
+  const xs = p.S, ys = p.expiry.concat(p.today);
+  let lo = Math.min(...ys), hi = Math.max(...ys);
+  const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+  const x = (v) => L + (v - xs[0]) / (xs[xs.length - 1] - xs[0]) * (W - L - R);
+  const y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  const path = (arr) => arr.map((v, i) => `${i ? "L" : "M"}${x(xs[i]).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const zero = y(0);
+  // profit / loss fills under the expiry line
+  const area = `${path(p.expiry)}L${x(xs[xs.length - 1]).toFixed(1)},${zero.toFixed(1)}L${x(xs[0]).toFixed(1)},${zero.toFixed(1)}Z`;
+  const ticks = [];
+  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4)));
+  const st = [1, 2, 5, 10].map((m) => m * step).find((s) => (hi - lo) / s <= 6) || step * 10;
+  for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) ticks.push(v);
+  const xt = [];
+  const xst = (xs[xs.length - 1] - xs[0]) > 1500 ? 500 : 200;
+  for (let v = Math.ceil(xs[0] / xst) * xst; v <= xs[xs.length - 1]; v += xst) xt.push(v);
+  return `<svg class="os-pay" viewBox="0 0 ${W} ${H}" role="img" aria-label="Payoff chart">
+    <defs><clipPath id="osUp"><rect x="0" y="0" width="${W}" height="${zero}"/></clipPath><clipPath id="osDn"><rect x="0" y="${zero}" width="${W}" height="${H}"/></clipPath></defs>
+    <rect x="${x(p.range[0])}" y="${T}" width="${x(p.range[1]) - x(p.range[0])}" height="${H - T - B}" class="os-band"/>
+    ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="os-grid"/><text x="${L - 6}" y="${y(v) + 4}" class="os-tick" text-anchor="end">${v >= 0 ? "" : "−"}₹${Math.abs(v).toLocaleString("en-IN")}</text>`).join("")}
+    ${xt.map((v) => `<text x="${x(v)}" y="${H - 10}" class="os-tick" text-anchor="middle">${PTS(v)}</text>`).join("")}
+    <path d="${area}" class="os-fill-up" clip-path="url(#osUp)"/><path d="${area}" class="os-fill-dn" clip-path="url(#osDn)"/>
+    <line x1="${L}" x2="${W - R}" y1="${zero}" y2="${zero}" class="os-zero"/>
+    <path d="${path(p.today)}" class="os-today"/>
+    <path d="${path(p.expiry)}" class="os-exp"/>
+    <line x1="${x(p.spot)}" x2="${x(p.spot)}" y1="${T}" y2="${H - B}" class="os-spot"/>
+    <text x="${x(p.spot) + 4}" y="${T + 10}" class="os-tick os-spot-t">Nifty ${PTS(p.spot)}</text>
+  </svg>`;
+}
+
+function renderStrategy() {
+  const d = os_.data; if (!d) return;
+  const v = d.view, s = d.strategy, n = d.numbers, ex = d.exit;
+  const bull = v.bias >= 15, bear = v.bias <= -15;
+  const tone = bull ? "up" : bear ? "down" : "neu";
+  const exp = new Date(d.expiry + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  const credit = s.side === "credit";
+  const pos = (v.bias + 100) / 2;
+  const legs = d.legs.map((l) => `<tr><td><span class="os-act ${l.action === "BUY" ? "buy" : "sell"}">${l.action}</span></td>
+      <td class="mono">${l.symbol}</td><td class="mono num">${INR(l.premium, 2)}${l.live ? ` <i class="os-live" title="Live premium">●</i>` : ""}</td><td class="mono num muted os-iv">${l.iv}%</td></tr>`).join("");
+  const rr = n.rr == null ? (n.max_profit == null ? "Open-ended" : "—") : credit ? `1 : ${(1 / n.rr).toFixed(2)}` : `1 : ${n.rr.toFixed(2)}`;
+  const rrNote = credit ? "risk : reward is shown as reward 1 for risk x — credit trades win more often but risk more" : "risk 1 for reward x";
+  $("#osBody").innerHTML = `
+  <div class="os-grid">
+    <div class="os-left">
+      <div class="card os-reco t-${tone}">
+        <div class="os-view"><span class="os-pill ${tone}">${v.label}</span><span class="muted">Market score ${v.bias > 0 ? "+" : ""}${v.bias}</span></div>
+        <div class="os-meter"><i style="left:${pos}%"></i></div>
+        <h2 class="os-name">${s.name} <small class="os-side ${s.side}">${credit ? "Credit · you receive" : "Debit · you pay"}</small></h2>
+        <p class="os-how">${s.how}</p>
+        <p class="os-why">${s.reason}</p>
+        <table class="os-legs"><thead><tr><th></th><th>Contract</th><th class="num">Premium</th><th class="num os-iv">IV</th></tr></thead><tbody>${legs}</tbody></table>
+        <div class="os-src muted">${d.source === "live" ? "● Live premiums" : "Estimated premiums (no live option feed) — check live prices in your broker"} · Expiry ${exp} (${d.days_to_expiry} day${d.days_to_expiry === 1 ? "" : "s"}) · Lot ${d.lot}</div>
+      </div>
+      <div class="card os-nums">
+        <h3>Risk and reward · per lot (${d.lot} qty)</h3>
+        <div class="os-kpis">
+          <div><span>${credit ? "Credit received" : "Debit paid"}</span><b>${INR(Math.abs(n.net_lot))}</b><small>${INR(Math.abs(n.net), 2)} × ${d.lot}</small></div>
+          <div class="up"><span>Max profit</span><b>${n.max_profit_lot == null ? "Unlimited" : INR(n.max_profit_lot)}</b><small>${n.max_profit == null ? "on a big move" : "at expiry"}</small></div>
+          <div class="down"><span>Max loss</span><b>${INR(n.max_loss_lot)}</b><small>capped by the hedge</small></div>
+          <div><span>Reward : risk</span><b>${n.rr == null ? rr : n.rr.toFixed(2) + "×"}</b><small>${n.rr == null ? "" : credit ? "credit: lower ratio, higher win rate" : "reward per ₹1 risked"}</small></div>
+          <div><span>Chance of profit</span><b>${n.pop}%</b><small>at expiry (from IV)</small></div>
+          <div><span>Breakeven${n.breakevens.length > 1 ? "s" : ""}</span><b class="mono">${n.breakevens.map(PTS).join(" / ") || "—"}</b><small>Nifty at expiry</small></div>
+        </div>
+      </div>
+      <div class="card os-exit">
+        <h3>Trade plan</h3>
+        <ul>
+          <li><b class="up">Target</b><span>${ex.target}</span></li>
+          <li><b class="down">Stop</b><span>${ex.stop}</span></li>
+          <li><b>Time</b><span>${ex.time}</span></li>
+        </ul>
+        <p class="muted os-rrline">Planned: risk ${INR(ex.stop_lot)} to make ${INR(ex.target_lot)} per lot (${(ex.target_lot / ex.stop_lot).toFixed(2)}×).</p>
+      </div>
+    </div>
+    <div class="os-right">
+      <div class="card os-chart">
+        <h3>Payoff per lot</h3>
+        <div class="os-legend"><span><i class="l-exp"></i>At expiry</span><span><i class="l-today"></i>Today</span><span><i class="l-band"></i>Expected range ±${PTS(v.expected_move)} pts</span></div>
+        ${payoffSvg(d.payoff, d.lot)}
+      </div>
+      <div class="card os-ai" id="osAi"></div>
+      <div class="card os-why-card">
+        <h3>Why the engine chose this</h3>
+        <ul class="os-checks">
+          ${v.checks.map((c) => `<li><span class="${c.pts > 0 ? "up" : c.pts < 0 ? "down" : "muted"}">${c.pts > 0 ? "+" : ""}${c.pts}</span><b>${c.label}</b><small>${c.detail}</small></li>`).join("")}
+          <li><span class="${v.magic > 0 ? "up" : v.magic < 0 ? "down" : "muted"}">${v.magic > 0 ? "+" : ""}${v.magic}</span><b>Magic score (intraday)</b><small>40% of the market score; daily trend ${v.daily > 0 ? "+" : ""}${v.daily} is 60%</small></li>
+          <li><span class="muted">${v.vix}</span><b>India VIX</b><small>${v.iv_regime} · ${v.vix_pct}th percentile of the last year</small></li>
+        </ul>
+        <p class="muted os-rules">Strongly bullish → Bull Call Spread (Bull Put if VIX is high) · Bullish → Bull Put Spread · Neutral → Iron Condor (Long Strangle if VIX is low and the range is tightening) · Bearish → Bear Call Spread · Strongly bearish → Bear Put Spread (Bear Call if VIX is high).</p>
+      </div>
+    </div>
+  </div>`;
+  renderAiBox();
 }
 
 function tickClock() {
@@ -1433,11 +1595,13 @@ function setMode(mode) {
   // Chart tab has its own controls: hide Scan now / Auto there; Magic's button just refreshes
   $("#refresh").hidden = mode === "chart";
   $(".actions .toggle").hidden = mode === "chart";
-  $("#refresh span").textContent = mode === "magic" ? "Refresh" : "Scan now";
+  $("#refresh span").textContent = ["magic", "options"].includes(mode) ? "Refresh" : "Scan now";
   renderClosedNote();
   $$("#swingSub [data-m]").forEach((x) => x.classList.toggle("on", x.dataset.m === mode));
-  const isMagic = mode === "magic", isChart = mode === "chart", noScan = isMagic || isChart;
+  const isMagic = mode === "magic", isChart = mode === "chart", isOpt = mode === "options";
+  const noScan = isMagic || isChart || isOpt;
   $("#magic").hidden = !isMagic;
+  $("#optStrat").hidden = !isOpt;
   $("#chartTab").hidden = !isChart;
   $("#tm").hidden = mode !== "intraday";
   if (mode !== "intraday") $("#bt").hidden = true;
@@ -1539,7 +1703,7 @@ async function init() {
   try { t = localStorage.getItem("theme"); } catch {}
   document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const p = new URLSearchParams(location.search);
-  setMode(["swing", "reversal", "magic", "smc", "chart"].includes(p.get("mode")) ? p.get("mode") : "intraday");
+  setMode(["swing", "reversal", "magic", "smc", "chart", "options"].includes(p.get("mode")) ? p.get("mode") : "intraday");
   if (state.mode === "chart") ctInit(p);
   if (state.mode === "intraday" && p.get("at")) state.replay = { date: p.get("date") || "", time: p.get("at") };
   if (p.get("index")) mg.sel = p.get("index").toUpperCase();
