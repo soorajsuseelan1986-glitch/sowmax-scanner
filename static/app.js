@@ -1446,6 +1446,12 @@ async function loadStrategy(force = false) {
   }
 }
 
+let osPhone = window.innerWidth < 560;
+window.addEventListener("resize", () => {
+  const ph = window.innerWidth < 560;
+  if (ph !== osPhone && state.mode === "options" && os_.data) { osPhone = ph; renderStrategy(); }
+});
+
 function aiKey(d) { return d.expiry + d.strategy.id + d.legs.map((l) => l.action + l.strike + l.kind).join(","); }
 
 async function loadStrategyAi() {
@@ -1479,7 +1485,9 @@ function renderAiBox() {
 }
 
 function payoffSvg(p, lot) {
-  const W = 640, H = 260, L = 58, R = 12, T = 14, B = 30;
+  // On phones draw on a narrower canvas so the labels come out bigger when it is scaled to the screen
+  const phone = window.innerWidth < 560;
+  const W = phone ? 380 : 640, H = phone ? 250 : 260, L = phone ? 52 : 58, R = 10, T = 14, B = 30;
   const xs = p.S, ys = p.expiry.concat(p.today);
   let lo = Math.min(...ys), hi = Math.max(...ys);
   const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
@@ -1494,7 +1502,8 @@ function payoffSvg(p, lot) {
   const st = [1, 2, 5, 10].map((m) => m * step).find((s) => (hi - lo) / s <= 6) || step * 10;
   for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) ticks.push(v);
   const xt = [];
-  const xst = (xs[xs.length - 1] - xs[0]) > 1500 ? 500 : 200;
+  const span = xs[xs.length - 1] - xs[0];
+  const xst = phone ? (span > 2000 ? 1000 : span > 1000 ? 400 : 200) : span > 1500 ? 500 : 200;
   for (let v = Math.ceil(xs[0] / xst) * xst; v <= xs[xs.length - 1]; v += xst) xt.push(v);
   return `<svg class="os-pay" viewBox="0 0 ${W} ${H}" role="img" aria-label="Payoff chart">
     <defs><clipPath id="osUp"><rect x="0" y="0" width="${W}" height="${zero}"/></clipPath><clipPath id="osDn"><rect x="0" y="${zero}" width="${W}" height="${H}"/></clipPath></defs>
@@ -1532,7 +1541,7 @@ function renderStrategy() {
         <p class="os-how">${s.how}</p>
         <p class="os-why">${s.reason}</p>
         <table class="os-legs"><thead><tr><th></th><th>Contract</th><th class="num">Premium</th><th class="num os-iv">IV</th></tr></thead><tbody>${legs}</tbody></table>
-        <div class="os-src muted">${d.source === "live" ? "● Live premiums" : "Estimated premiums (no live option feed) — check live prices in your broker"} · Expiry ${exp} (${d.days_to_expiry} day${d.days_to_expiry === 1 ? "" : "s"}) · Lot ${d.lot}</div>
+        <div class="os-src muted">${d.source === "live" ? "● Live premiums" : "Estimated premiums (no live option feed) — check live prices in your broker"} · Expiry ${exp} (${d.days_to_expiry} day${d.days_to_expiry === 1 ? "" : "s"}, ${+d.sessions_left.toFixed(1)} trading session${d.sessions_left === 1 ? "" : "s"} left) · Lot ${d.lot}</div>
       </div>
       <div class="card os-nums">
         <h3>Risk and reward · per lot (${d.lot} qty)</h3>
@@ -1540,7 +1549,7 @@ function renderStrategy() {
           <div><span>${credit ? "Credit received" : "Debit paid"}</span><b>${INR(Math.abs(n.net_lot))}</b><small>${INR(Math.abs(n.net), 2)} × ${d.lot}</small></div>
           <div class="up"><span>Max profit</span><b>${n.max_profit_lot == null ? "Unlimited" : INR(n.max_profit_lot)}</b><small>${n.max_profit == null ? "on a big move" : "at expiry"}</small></div>
           <div class="down"><span>Max loss</span><b>${INR(n.max_loss_lot)}</b><small>capped by the hedge</small></div>
-          <div><span>Reward : risk</span><b>${n.rr == null ? rr : n.rr.toFixed(2) + "×"}</b><small>${n.rr == null ? "" : credit ? "credit: lower ratio, higher win rate" : "reward per ₹1 risked"}</small></div>
+          <div><span>Max reward : max risk</span><b>${n.rr == null ? rr : n.rr.toFixed(2) + "×"}</b><small>${n.rr == null ? "best case vs worst case" : credit ? "best vs worst case at expiry · credit trades win more often" : "best vs worst case at expiry"}</small></div>
           <div><span>Chance of profit</span><b>${n.pop}%</b><small>at expiry (from IV)</small></div>
           <div><span>Breakeven${n.breakevens.length > 1 ? "s" : ""}</span><b class="mono">${n.breakevens.map(PTS).join(" / ") || "—"}</b><small>Nifty at expiry</small></div>
         </div>
@@ -1552,7 +1561,7 @@ function renderStrategy() {
           <li><b class="down">Stop</b><span>${ex.stop}</span></li>
           <li><b>Time</b><span>${ex.time}</span></li>
         </ul>
-        <p class="muted os-rrline">Planned: risk ${INR(ex.stop_lot)} to make ${INR(ex.target_lot)} per lot (${(ex.target_lot / ex.stop_lot).toFixed(2)}×).</p>
+        <p class="muted os-rrline">Planned target : stop = ${(ex.target_lot / ex.stop_lot).toFixed(2)}× — risk ${INR(ex.stop_lot)} to make ${INR(ex.target_lot)} per lot, exiting at the target or stop above (not the max reward : max risk, which assumes holding to expiry).</p>
       </div>
     </div>
     <div class="os-right">

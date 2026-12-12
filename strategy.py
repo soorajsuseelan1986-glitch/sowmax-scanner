@@ -15,11 +15,14 @@ import os
 import threading
 import time
 
+from datetime import timedelta
+
 import numpy as np
 import pandas as pd
 
 import feeds
 import magic
+import market_calendar
 from scanner import IST, _download, _r, adx, atr, ema, macd, rsi
 
 KEY = "NIFTY"
@@ -135,6 +138,30 @@ def _expiry(now):
     if exp == now.date():
         exp = magic.next_expiry(CFG["expiry"], now + pd.Timedelta(days=1))
     return exp
+
+
+SESSION_MIN = 375  # 09:15-15:30
+
+
+def _sessions_left(exp, now):
+    """Trading sessions left until expiry close (today's counts by the fraction still to trade).
+    Weekends, holidays and nights don't count, so premiums don't melt away while nothing trades."""
+    today = now.date()
+    if market_calendar.is_trading_day(today) and exp >= today:
+        done = now.hour * 60 + now.minute - (9 * 60 + 15)
+        left = min(max(SESSION_MIN - done, 0), SESSION_MIN) / SESSION_MIN
+    else:
+        left = 0.0
+    d = today + timedelta(days=1)
+    while d <= exp:
+        if market_calendar.is_trading_day(d):
+            left += 1
+        d += timedelta(days=1)
+    return max(left, 15 / SESSION_MIN)  # floor: 15 trading minutes
+
+
+def _years(exp, now):
+    return _sessions_left(exp, now) / 252  # IV is annualised over ~252 trading sessions
 
 
 def _chains(spot, strikes, exp, now):
@@ -314,7 +341,7 @@ def build():
     spot = v["spot"]
     step = CFG["step"]
     exp = _expiry(now)
-    T = magic.years_to_expiry(exp, now)
+    T = _years(exp, now)  # trading time, not calendar time
     iv = v["vix"] / 100 * CFG["iv_mult"]
     em = spot * iv * math.sqrt(T)  # one standard deviation move to expiry
 
@@ -346,6 +373,7 @@ def build():
 
     return {
         "key": KEY, "name": CFG["name"], "spot": _r(spot), "expiry": exp.isoformat(), "days_to_expiry": dte,
+        "sessions_left": round(_sessions_left(exp, now), 2),
         "lot": lot, "source": "live" if ev["live"] else "model", "feed": feeds.name(),
         "view": {"bias": v["bias"], "label": _label(v["bias"]), "daily": v["daily_score"], "magic": v["magic_score"],
                  "checks": v["checks"], "vix": _r(v["vix"]), "vix_pct": v["vix_pct"], "iv_regime": v["iv_regime"],

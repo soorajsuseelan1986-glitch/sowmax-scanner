@@ -869,6 +869,7 @@ body.fullchart .hero-wave, body.fullchart .topbar::after { display: none !import
   .os-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .os-name { font-size: 20px; }
   .os-legs { font-size: 12px; }
+  .os-pay .os-tick { font-size: 12px; }
   .os-legs .os-iv { display: none; }
   .os-legs td.mono:not(.num) { word-break: break-word; }
 }

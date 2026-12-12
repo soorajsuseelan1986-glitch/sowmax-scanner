@@ -379,13 +379,17 @@ strikes, risk and reward. Claude (AI) then explains the trade in plain English. 
    | −15 to −44 | Bear Call Spread |
    | −45 or less | Bear Put Spread (Bear Call Spread if VIX is high) |
 
-3. **Expiry:** the nearest NIFTY weekly. On expiry day it uses the next week's.
+3. **Expiry:** the nearest NIFTY weekly. On expiry day it uses the next week's. Time to expiry counts **trading sessions**
+   only (09:15–15:30), not calendar days, so estimated premiums don't shrink over nights, weekends or holidays.
+   The page shows the sessions left, e.g. "3 days, 2 trading sessions left".
 4. **Strikes** come from the expected move to expiry (spot × IV × √time). Several strike pairs are tried, then:
    - **Debit spreads** (you pay): the first one that pays at least 1.5× the risk.
    - **Credit spreads and the condor** (you receive): risk at most 3× the reward and at least a 60% chance of profit.
      Among those, the highest chance of profit wins.
 5. **Numbers per lot:** credit or debit, max profit, max loss, reward : risk, chance of profit at expiry (from IV),
    and breakevens. A payoff chart shows P&L at expiry and today, with the expected range shaded.
+   **Max reward : max risk** is best case vs worst case if held to expiry. The trade plan's **planned target : stop**
+   is a different ratio: what you make at the target vs lose at the stop.
 6. **Trade plan:**
    - Credit trades: book at 50% of the credit. Stop when the loss equals the credit, or on a close beyond the sold strike.
    - Debit trades: book at 70% of max profit (at most 1.5× the debit). Stop at half the debit.
