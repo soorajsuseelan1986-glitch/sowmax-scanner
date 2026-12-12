@@ -490,3 +490,81 @@ def write_up(s):
     with _ai_lock:
         _ai_cache[key] = (time.time(), out)
     return out
+
+
+# --------------------------------------------------------------------------
+# Paper trades: current value of saved positions (the trades themselves live in the browser)
+# --------------------------------------------------------------------------
+
+MAX_PAPER = 50
+
+
+def _parse_trade(t):
+    """Validate one trade from the browser. Returns (id, expiry date, legs) or raises ValueError."""
+    from datetime import date
+    tid = str(t.get("id", ""))[:40]
+    exp = date.fromisoformat(str(t.get("expiry", ""))[:10])
+    raw = t.get("legs") or []
+    if not tid or not 1 <= len(raw) <= 4:
+        raise ValueError("bad trade")
+    legs = []
+    for l in raw:
+        kind, action = str(l.get("kind")), str(l.get("action"))
+        strike = float(l.get("strike"))
+        if kind not in ("CE", "PE") or action not in ("BUY", "SELL") or not 1000 <= strike <= 200000:
+            raise ValueError("bad leg")
+        legs.append({"kind": kind, "strike": strike, "qty": 1 if action == "BUY" else -1})
+    return tid, exp, legs
+
+
+def _close_on(day):
+    """NIFTY's closing level on a past day (5-min data first, then daily)."""
+    df5 = magic._data().get(CFG["ticker"])
+    if df5 is not None and len(df5):
+        sub = df5[df5.index.date == day]
+        if len(sub):
+            return float(sub["Close"].iloc[-1])
+    d = _daily().get(CFG["ticker"])
+    if d is not None and len(d):
+        sub = d[d.index.date == day]
+        if len(sub):
+            return float(sub["Close"].iloc[-1])
+    return None
+
+
+def value_trades(trades):
+    """{"spot", "as_of", "trades": {id: {"legs": [premium...], "live": bool, "settled": bool}}}."""
+    intra = magic._data()
+    df5 = intra.get(CFG["ticker"])
+    vd = intra.get(magic.VIX)
+    if df5 is None or not len(df5):
+        return None
+    spot = float(df5["Close"].iloc[-1])
+    vix = float(vd["Close"].iloc[-1]) if vd is not None and len(vd) else 14.0
+    iv = vix / 100 * CFG["iv_mult"]
+    now = pd.Timestamp.now(tz=IST)
+    after_close = now.hour * 60 + now.minute > 15 * 60 + 30
+    out, chains = {}, {}
+    for t in trades[:MAX_PAPER]:
+        try:
+            tid, exp, legs = _parse_trade(t)
+        except (ValueError, TypeError):
+            continue
+        if exp < now.date() or (exp == now.date() and after_close):
+            settle = _close_on(exp)
+            if settle is None:
+                continue
+            prem = [max(settle - l["strike"], 0) if l["kind"] == "CE" else max(l["strike"] - settle, 0) for l in legs]
+            out[tid] = {"legs": [_r(p) for p in prem], "live": False, "settled": True, "settle": _r(settle)}
+            continue
+        if exp not in chains:
+            chains[exp] = _chains(spot, sorted({l["strike"] for l in legs}), exp, now)[0] if feeds.active() else {}
+        live = chains[exp]
+        T = _years(exp, now)
+        prem, any_live = [], False
+        for l in legs:
+            p, _, is_live = _price(l, spot, T, iv, live)
+            prem.append(_r(p))
+            any_live |= is_live
+        out[tid] = {"legs": prem, "live": any_live, "settled": False}
+    return {"spot": _r(spot), "as_of": df5.index[-1].strftime("%d %b %H:%M"), "trades": out}

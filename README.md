@@ -398,6 +398,21 @@ strikes, risk and reward. Claude (AI) then explains the trade in plain English. 
    - Debit trades: book at 70% of max profit (at most 1.5× the debit). Stop at half the debit.
    - Both: close by the day before expiry.
 
+### Paper trades
+Practise a strategy without real money. Under the contracts, set **Lots** and press **📝 Paper trade this**. The trade
+is saved with the premiums shown at that moment, the plan's target and stop, and the lot size.
+
+The **Paper trades** card lists every trade with entry (credit or debit), current or exit value, P&L (₹ and % of the
+maximum risk) and status. At the top: open trades, open P&L, booked P&L and win rate.
+- **Updating:** open trades are re-priced each time the tab refreshes (`/api/strategy/value`). Live premiums come from
+  Groww when connected and it's the nearest expiry; otherwise they're Black-Scholes estimates.
+- **Auto-close** at the plan's **target** or **stop**. These are checked only when the page refreshes, so a fast move can
+  close beyond the level (turn on **Auto** to keep checking).
+- **At expiry** a trade settles at Nifty's closing level on expiry day (intrinsic value).
+- **Close** books a trade at the latest prices. **✕** deletes it. **Clear closed** removes all closed trades.
+- **Stored in this browser only** (localStorage, up to 50 open trades). They aren't on the server, so a Render restart
+  can't wipe them, but they don't appear on your other devices and are lost if you clear the browser's site data.
+
 **Premiums:** live from Groww when connected (each leg's IV is worked out from its live price). Otherwise they are
 Black-Scholes estimates with India VIX as IV, so check live prices in your broker. Lot size is live from Groww, else 65.
 
@@ -434,7 +449,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
 - Symbols the Chart tab knows: `/api/symbols`
 - Magic Indicator: `/?mode=magic&index=NIFTY`
-- Options Strategy: `/?mode=options` (data: `/api/strategy`)
+- Options Strategy: `/?mode=options` (data: `/api/strategy`; paper-trade prices: POST `/api/strategy/value`)
 - Magic chart full-screen in its own tab: `/?mode=magic&index=NIFTY&full=1`
 
 ## Project files
@@ -449,7 +464,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 | `fundamentals.py` | Fundamental score 0–100 (profit, ROE, debt, growth, cash flow, P/E) from Yahoo; `python fundamentals.py` rebuilds `data/fundamentals.json` |
 | `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
-| `strategy.py` | Options Strategy: market view, strategy choice, strikes, payoff, risk-reward, chance of profit; optional Claude write-up |
+| `strategy.py` | Options Strategy: market view, strategy choice, strikes, payoff, risk-reward, chance of profit; paper-trade pricing and expiry settlement; optional Claude write-up |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
 | `universe.py` | Loads the stock lists and company names from `data/`; index tickers; Chart tab index names (`CHART_INDICES`) |
@@ -518,6 +533,8 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Options Strategy: "The ANTHROPIC_API_KEY was rejected" | The key is wrong or was revoked. Create a new one at console.anthropic.com and replace it on Render. |
 | Options Strategy: premiums differ from my broker | Without Groww they are estimates (Black-Scholes with India VIX). Connect Groww for live premiums. |
 | Options Strategy: premiums changed while the market was closed | Fixed: time to expiry now counts trading sessions only, so estimates stay put overnight and at weekends. Hard-refresh (Cmd + Shift + R) if you still see it. |
+| Paper trades are missing | They're saved in the browser you used (phone and laptop keep separate lists). Clearing site data or private / incognito windows also remove them. |
+| A paper trade closed well past its stop or target | Target and stop are checked only when the page refreshes. Keep the tab open with **Auto** on to check every 2 minutes. |
 | Options Strategy: two different ratios | **Max reward : max risk** = best vs worst case if held to expiry. **Planned target : stop** = what you make at the target vs lose at the stop. Both are correct. |
 | Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |

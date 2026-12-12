@@ -312,6 +312,22 @@ def strategy_ai():
         return jsonify({"error": "NIFTY data isn't available right now."}), 503
     return jsonify(strategy.write_up(data))
 
+@app.post("/api/strategy/value")
+def strategy_value():
+    """Current value of paper trades sent by the browser (the trades are stored there, not on the server)."""
+    body = request.get_json(silent=True) or {}
+    trades = body.get("trades")
+    if not isinstance(trades, list):
+        return jsonify({"error": "send {\"trades\": [...]}"}), 400
+    try:
+        data = strategy.value_trades([t for t in trades if isinstance(t, dict)])
+    except Exception as e:
+        print("paper value failed:", type(e).__name__, e)
+        data = None
+    if not data:
+        return jsonify({"error": "NIFTY data isn't available right now."}), 503
+    return jsonify(data)
+
 
 def _warm_up():
     """Fill the caches right after the server starts, so the first page load doesn't wait for it."""

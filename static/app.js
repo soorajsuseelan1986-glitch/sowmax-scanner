@@ -1436,6 +1436,7 @@ async function loadStrategy(force = false) {
     renderHeader({ indices: d.bar || [], market: d.market });
     renderClosedNote();
     renderStrategy();
+    ptRefresh();
     $("#foot").textContent = `Options Strategy · ${d.source === "live" ? "live premiums from " + (FEED_TXT[d.feed] || d.feed) : "premiums estimated (Black-Scholes, India VIX)"} · updated ${new Date().toLocaleTimeString("en-IN")}`;
     if (d.ai && !os_.ai && force !== "noai") loadStrategyAi();
   } catch (e) {
@@ -1542,6 +1543,11 @@ function renderStrategy() {
         <p class="os-why">${s.reason}</p>
         <table class="os-legs"><thead><tr><th></th><th>Contract</th><th class="num">Premium</th><th class="num os-iv">IV</th></tr></thead><tbody>${legs}</tbody></table>
         <div class="os-src muted">${d.source === "live" ? "● Live premiums" : "Estimated premiums (no live option feed) — check live prices in your broker"} · Expiry ${exp} (${d.days_to_expiry} day${d.days_to_expiry === 1 ? "" : "s"}, ${+d.sessions_left.toFixed(1)} trading session${d.sessions_left === 1 ? "" : "s"} left) · Lot ${d.lot}</div>
+        <div class="os-paper-add">
+          <label>Lots <input type="number" id="osLots" min="1" max="50" step="1" value="${ptLots()}"></label>
+          <button class="btn primary sm" id="osPaperBtn" type="button">📝 Paper trade this</button>
+          <span class="muted" id="osPaperMsg"></span>
+        </div>
       </div>
       <div class="card os-nums">
         <h3>Risk and reward · per lot (${d.lot} qty)</h3>
@@ -1581,8 +1587,157 @@ function renderStrategy() {
         <p class="muted os-rules">Strongly bullish → Bull Call Spread (Bull Put if VIX is high) · Bullish → Bull Put Spread · Neutral → Iron Condor (Long Strangle if VIX is low and the range is tightening) · Bearish → Bear Call Spread · Strongly bearish → Bear Put Spread (Bear Call if VIX is high).</p>
       </div>
     </div>
-  </div>`;
+  </div>
+  <div class="card os-paper" id="osPaper"></div>`;
   renderAiBox();
+  $("#osPaperBtn").onclick = ptAdd;
+  $("#osLots").onchange = (e) => { try { localStorage.setItem("paperLots", String(ptLotsFrom(e.target.value))); } catch {} };
+  ptRender();
+}
+
+// ---------- Paper trades (stored in this browser only) ----------
+const PT_KEY = "paperTrades";
+const pt = { vals: {}, spot: null, asOf: null, busy: false, err: null };
+
+function ptAll() { try { return JSON.parse(localStorage.getItem(PT_KEY) || "[]"); } catch { return []; } }
+function ptSave(list) { try { localStorage.setItem(PT_KEY, JSON.stringify(list)); } catch {} }
+function ptLotsFrom(v) { return Math.min(50, Math.max(1, Math.round(+v || 1))); }
+function ptLots() { try { return ptLotsFrom(localStorage.getItem("paperLots") || 1); } catch { return 1; } }
+const ptQty = (l) => (l.action === "BUY" ? 1 : -1);
+// P&L per unit of the underlying (₹ per share of the lot) at the given leg premiums
+const ptUnit = (t, prem) => t.legs.reduce((a, l, i) => a + ptQty(l) * (prem[i] - l.entry), 0);
+const ptLegTxt = (t) => t.legs.map((l) => `${l.action === "BUY" ? "B" : "S"} ${l.strike} ${l.kind}`).join(" / ");
+const ptDate = (iso) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+function ptAdd() {
+  const d = os_.data; if (!d) return;
+  const lots = ptLotsFrom($("#osLots").value);
+  const list = ptAll();
+  if (list.filter((t) => t.status === "open").length >= 50) { $("#osPaperMsg").textContent = "Limit: 50 open paper trades."; return; }
+  const t = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    opened: new Date().toISOString(), name: d.strategy.name, side: d.strategy.side,
+    expiry: d.expiry, lot: d.lot, lots, spot: d.spot, source: d.source,
+    legs: d.legs.map((l) => ({ action: l.action, kind: l.kind, strike: l.strike, entry: l.premium })),
+    target_lot: d.exit.target_lot, stop_lot: d.exit.stop_lot,
+    max_profit_lot: d.numbers.max_profit_lot, max_loss_lot: d.numbers.max_loss_lot,
+    status: "open",
+  };
+  list.unshift(t); ptSave(list);
+  $("#osPaperMsg").textContent = `Added: ${lots} lot${lots > 1 ? "s" : ""} of ${t.name}.`;
+  pt.vals[t.id] = { legs: t.legs.map((l) => l.entry), live: d.source === "live", settled: false };
+  ptRender();
+  $("#osPaper").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function ptClose(t, prem, reason, spot, time) {
+  const unit = ptUnit(t, prem);
+  t.status = "closed";
+  t.exit = { time: time || new Date().toISOString(), reason, legs: prem, spot, pnl: Math.round(unit * t.lot * t.lots) };
+}
+
+async function ptRefresh() {
+  const open = ptAll().filter((t) => t.status === "open");
+  if (!open.length || pt.busy) { ptRender(); return; }
+  pt.busy = true;
+  try {
+    const r = await fetch("/api/strategy/value", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trades: open.map((t) => ({ id: t.id, expiry: t.expiry, legs: t.legs })) }),
+    });
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
+    pt.spot = d.spot; pt.asOf = d.as_of; pt.err = null;
+    Object.assign(pt.vals, d.trades);
+    // Auto-close: expiry settles at Nifty's close; otherwise the plan's target / stop (checked at each refresh)
+    const list = ptAll();
+    let changed = false;
+    for (const t of list) {
+      const v = d.trades[t.id];
+      if (t.status !== "open" || !v) continue;
+      const perLot = ptUnit(t, v.legs) * t.lot;
+      if (v.settled) { ptClose(t, v.legs, `Expired · Nifty ${PTS(v.settle)}`, v.settle, `${t.expiry}T15:30:00+05:30`); changed = true; }
+      else if (t.target_lot && perLot >= t.target_lot) { ptClose(t, v.legs, "Target hit", d.spot); changed = true; }
+      else if (t.stop_lot && perLot <= -t.stop_lot) { ptClose(t, v.legs, "Stop hit", d.spot); changed = true; }
+    }
+    if (changed) ptSave(list);
+  } catch (e) {
+    pt.err = e.message;
+  } finally {
+    pt.busy = false; ptRender();
+  }
+}
+
+function ptAct(e) {
+  const b = e.target.closest("[data-pt]"); if (!b) return;
+  const list = ptAll(), t = list.find((x) => x.id === b.dataset.id); 
+  if (b.dataset.pt === "clear") {
+    if (!confirm("Remove all closed paper trades?")) return;
+    ptSave(list.filter((x) => x.status === "open")); ptRender(); return;
+  }
+  if (!t) return;
+  if (b.dataset.pt === "close") {
+    const v = pt.vals[t.id];
+    if (!v) { alert("Prices aren't loaded yet. Press Refresh and try again."); return; }
+    ptClose(t, v.legs, "Closed by you", pt.spot);
+    ptSave(list); ptRender();
+  } else if (b.dataset.pt === "del") {
+    if (!confirm(`Delete this paper trade (${t.name}, ${ptDate(t.opened)})?`)) return;
+    ptSave(list.filter((x) => x.id !== t.id)); delete pt.vals[t.id]; ptRender();
+  }
+}
+
+function ptRender() {
+  const box = $("#osPaper"); if (!box) return;
+  const list = ptAll();
+  const money = (v) => `<b class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${v > 0 ? "+" : v < 0 ? "−" : ""}${INR(Math.abs(v))}</b>`;
+  let openPnl = 0, realised = 0, wins = 0, closed = 0;
+  const rows = list.map((t) => {
+    const entryLot = ptUnit(t, t.legs.map(() => 0)) * t.lot;  // >0 credit received, <0 debit paid
+    const entryTxt = `${entryLot >= 0 ? "Credit" : "Debit"} ${INR(Math.abs(entryLot * t.lots))}`;
+    let pnl = null, now = "—", status;
+    if (t.status === "open") {
+      const v = pt.vals[t.id];
+      if (v) {
+        pnl = Math.round(ptUnit(t, v.legs) * t.lot * t.lots); openPnl += pnl;
+        now = (v.live ? '<i class="os-live" title="Live premiums">●</i> ' : "") + INR(Math.abs(t.legs.reduce((a, l, i) => a + ptQty(l) * v.legs[i], 0)), 2);
+      }
+      status = `<span class="pt-st open">Open</span><small>Target +${INR(t.target_lot * t.lots)} · Stop −${INR(t.stop_lot * t.lots)}</small>`;
+    } else {
+      pnl = t.exit.pnl; realised += pnl; closed++; if (pnl > 0) wins++;
+      now = INR(Math.abs(t.legs.reduce((a, l, i) => a + ptQty(l) * t.exit.legs[i], 0)), 2);
+      const cls = /Target/.test(t.exit.reason) ? "win" : /Stop/.test(t.exit.reason) ? "loss" : "done";
+      status = `<span class="pt-st ${cls}">${esc(t.exit.reason)}</span><small>${ptDate(t.exit.time)}</small>`;
+    }
+    const pct = pnl != null && t.max_loss_lot ? ` <small>${(pnl / (t.max_loss_lot * t.lots) * 100).toFixed(0)}% of risk</small>` : "";
+    return `<tr class="${t.status}">
+      <td><b>${esc(t.name)}</b><small class="mono">${ptLegTxt(t)}</small></td>
+      <td data-l="Opened">${ptDate(t.opened)}<small>Nifty ${PTS(t.spot)}</small></td>
+      <td data-l="Expiry">${new Date(t.expiry + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td>
+      <td class="num" data-l="Lots">${t.lots}</td>
+      <td class="num" data-l="Entry">${entryTxt}<small>${INR(Math.abs(entryLot / t.lot), 2)} / unit</small></td>
+      <td class="num mono" data-l="Now / exit">${now}</td>
+      <td class="num" data-l="P&amp;L">${pnl == null ? "—" : money(pnl)}${pct}</td>
+      <td data-l="Status">${status}</td>
+      <td class="pt-btns">${t.status === "open" ? `<button class="btn sm" data-pt="close" data-id="${t.id}">Close</button>` : ""}<button class="btn sm ghost" data-pt="del" data-id="${t.id}" title="Delete">✕</button></td>
+    </tr>`;
+  }).join("");
+  const nOpen = list.filter((t) => t.status === "open").length;
+  box.innerHTML = `
+    <div class="pt-head">
+      <h3>📝 Paper trades</h3>
+      <div class="pt-sum">
+        <span>Open <b>${nOpen}</b></span>
+        <span>Open P&amp;L ${money(Math.round(openPnl))}</span>
+        <span>Booked P&amp;L ${money(Math.round(realised))}</span>
+        <span>Win rate <b>${closed ? Math.round(wins / closed * 100) + "%" : "—"}</b> <small class="muted">(${wins}/${closed})</small></span>
+        ${closed ? `<button class="btn sm ghost" data-pt="clear">Clear closed</button>` : ""}
+      </div>
+    </div>
+    ${list.length ? `<div class="pt-wrap"><table class="pt-table"><thead><tr><th>Strategy</th><th>Opened</th><th>Expiry</th><th class="num">Lots</th><th class="num">Entry</th><th class="num">Now / exit</th><th class="num">P&amp;L</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<p class="muted pt-empty">No paper trades yet. Press <b>📝 Paper trade this</b> on the strategy above to practise it without real money.</p>`}
+    <p class="muted pt-note">Saved in this browser only (not on the server, not on your other devices). Prices: ${pt.asOf ? `Nifty ${PTS(pt.spot)} at ${pt.asOf}, ` : ""}${os_.data && os_.data.source === "live" ? "live premiums" : "estimated premiums (Black-Scholes)"}. Target and stop are checked each time this page refreshes (turn on Auto to keep checking); at expiry a trade settles at Nifty's close.${pt.err ? ` <span class="down">Couldn't update prices: ${esc(pt.err)}</span>` : ""}</p>`;
+  box.onclick = ptAct;
 }
 
 function tickClock() {
