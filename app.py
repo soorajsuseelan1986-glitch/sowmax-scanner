@@ -292,15 +292,24 @@ def magic_detail(key):
 def strategy_view():
     """NIFTY option strategy picked from the market view, with strikes, risk-reward and payoff."""
     from scanner import get_indices, market_status
+    import re
     status, label = market_status()
+    day, at = request.args.get("date", ""), request.args.get("time", "")
     try:
-        data = strategy.get()
+        if day or at:  # time machine: the plan at a past time and what happened after
+            if not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at)):
+                return jsonify({"error": "Use date=YYYY-MM-DD and time=HH:MM."}), 400
+            data = strategy.replay(day, at)
+            if data and data.get("error"):
+                return jsonify({**data, "tm_days": strategy.replay_days()}), 404
+        else:
+            data = strategy.get()
     except Exception as e:
         print("strategy failed:", type(e).__name__, e)
         data = None
     if not data:
         return jsonify({"error": "NIFTY data isn't available right now. Try again in a minute."}), 503
-    return jsonify({**data, "ai": strategy.ai_available(), "bar": get_indices(),
+    return jsonify({**data, "ai": strategy.ai_available(), "tm_days": strategy.replay_days(), "bar": get_indices(),
                     "market": {"status": status, "label": label}})
 
 

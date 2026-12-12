@@ -41,12 +41,39 @@ def _daily():
     return magic._cached("strategy_daily", 900, fetch)
 
 
-def _view():
-    daily = _daily()
-    d = daily.get(CFG["ticker"])
-    vd = daily.get(magic.VIX)
-    intra = magic._data()
-    df5 = intra.get(CFG["ticker"])
+BAR = pd.Timedelta(minutes=5)
+
+
+def _frames(at=None):
+    """(daily, daily VIX, 5-min, 5-min VIX). With `at`, only what was known then: 5-min candles that had
+    finished by `at`, and daily bars before that day plus one built from that day's candles so far."""
+    daily, intra = _daily(), magic._data()
+    d, vd = daily.get(CFG["ticker"]), daily.get(magic.VIX)
+    df5, v5 = intra.get(CFG["ticker"]), intra.get(magic.VIX)
+    if at is None or d is None or df5 is None:
+        return d, vd, df5, v5
+    df5 = df5[df5.index + BAR <= at]
+    day = at.date()
+    today = df5[df5.index.date == day]
+    if not len(today):
+        return None, None, None, None
+    d = d[d.index.date < day]
+    bar = pd.DataFrame({"Open": [today["Open"].iloc[0]], "High": [today["High"].max()], "Low": [today["Low"].min()],
+                        "Close": [today["Close"].iloc[-1]], "Volume": [0.0]},
+                       index=pd.DatetimeIndex([pd.Timestamp(day).tz_localize(d.index.tz) + pd.Timedelta(hours=5, minutes=30)]))
+    d = pd.concat([d[["Open", "High", "Low", "Close", "Volume"]], bar])
+    if vd is not None:
+        vd = vd[vd.index.date < day]
+        if v5 is not None:
+            v_now = v5[(v5.index + BAR <= at) & (v5.index.date == day)]
+            if len(v_now):
+                vbar = pd.DataFrame({"Close": [float(v_now["Close"].iloc[-1])]}, index=bar.index)
+                vd = pd.concat([vd[["Close"]], vbar])
+    return d, vd, df5, v5
+
+
+def _view(at=None):
+    d, vd, df5, _ = _frames(at)
     if d is None or len(d) < 60 or df5 is None or len(df5) < 40:
         return None
     d = d.dropna(subset=["Close"])
@@ -333,11 +360,11 @@ def _exit_plan(kind_name, ev, lot, spot, em):
     }
 
 
-def build():
-    v = _view()
+def build(at=None):
+    v = _view(at)
     if not v:
         return None
-    now = pd.Timestamp.now(tz=IST)
+    now = at if at is not None else pd.Timestamp.now(tz=IST)
     spot = v["spot"]
     step = CFG["step"]
     exp = _expiry(now)
@@ -348,7 +375,7 @@ def build():
     kind_name = _choose(v)
     cands = _legs(kind_name, spot, em, step)
     strikes = sorted({l["strike"] for c in cands for l in c})
-    live, live_lot = _chains(spot, strikes, exp, now)
+    live, live_lot = _chains(spot, strikes, exp, now) if at is None else ({}, None)  # past: modelled
     lot = live_lot or CFG["lot"]
     ev = _pick(kind_name, cands, spot, T, iv, live, lot, em)
     if not ev:
@@ -397,15 +424,97 @@ def build():
             "range": [_r(spot - em), _r(spot + em)],
         },
         "updated": now.isoformat(timespec="seconds"),
+        "_ev": ev, "_iv": iv,
     }
 
 
 _lock = threading.Lock()
 
 
+def _public(s):
+    return {k: v for k, v in s.items() if not k.startswith("_")} if s else s
+
+
 def get():
     with _lock:
-        return magic._cached("strategy", 60, build)
+        return _public(magic._cached("strategy", 60, build))
+
+
+def replay_days():
+    """Days the time machine can show (those in the 5-min data), newest first."""
+    df5 = magic._data().get(CFG["ticker"])
+    if df5 is None or not len(df5):
+        return []
+    days = sorted(set(df5.index.date), reverse=True)
+    return [d.isoformat() for d in days[:-1]]  # the oldest day has too few earlier candles to score
+
+
+def _simulate(s, at):
+    """Follow the plan from `at` on later 5-min closes: target, stop, time exit (15:15 the day before expiry),
+    or still open now. Premiums are re-modelled each candle (Black-Scholes, India VIX at that candle)."""
+    intra = magic._data()
+    df5, v5 = intra.get(CFG["ticker"]), intra.get(magic.VIX)
+    ev, lot = s["_ev"], s["lot"]
+    exp = pd.Timestamp(s["expiry"]).date()
+    day_before = market_calendar.prev_trading_day(exp - timedelta(days=1))
+    target, stop = s["exit"]["target_lot"], s["exit"]["stop_lot"]
+    after = df5[df5.index + BAR > at]
+    vix = (v5["Close"].reindex(after.index, method="ffill") if v5 is not None else pd.Series(index=after.index, dtype=float))
+    path, out = [], None
+    best, worst = 0.0, 0.0
+    for t, row in after.iterrows():
+        t_end = t + BAR
+        spot = float(row["Close"])
+        iv = (float(vix.loc[t]) if pd.notna(vix.loc[t]) else s["_iv"] * 100) / 100 * CFG["iv_mult"]
+        T = _years(exp, t_end)
+        unit = sum(l["qty"] * (magic.bs(spot, l["strike"], T, iv, l["kind"])[0] - l["premium"]) for l in ev["legs"])
+        pl = unit * lot
+        best, worst = max(best, pl), min(worst, pl)
+        path.append({"t": t_end.strftime("%d %b %H:%M"), "ts": int(t_end.timestamp()), "pnl": _r(pl), "spot": _r(spot)})
+        if pl >= target:
+            out = ("target", "Target hit", t_end, pl, spot)
+        elif pl <= -stop:
+            out = ("stop", "Stop hit", t_end, pl, spot)
+        elif t_end.date() >= day_before and t_end.hour * 60 + t_end.minute >= 15 * 60 + 15:
+            out = ("time", "Time exit (day before expiry)", t_end, pl, spot)
+        if out:
+            break
+    if not path:
+        return {"state": "none", "label": "No candles after this time yet: the result starts at the next market open",
+                "pnl_lot": 0, "path": []}
+    if not out:
+        last = path[-1]
+        out = ("open", "Still open", pd.Timestamp(after.index[-1] + BAR), last["pnl"], last["spot"])
+    state, label, t_end, pl, spot = out
+    step = max(1, len(path) // 120)
+    slim = path[::step]
+    if slim[-1] is not path[-1]:
+        slim.append(path[-1])
+    return {
+        "state": state, "label": label, "time": t_end.strftime("%a %d %b %H:%M"), "pnl_lot": _r(pl),
+        "spot": _r(spot), "best_lot": _r(best), "worst_lot": _r(worst), "candles": len(path),
+        "path": slim, "target_lot": target, "stop_lot": stop,
+    }
+
+
+def replay(day, hhmm):
+    """The plan as the engine would have made it at `day` `hhmm` (IST), and what happened after."""
+    from datetime import date as _date
+    day = _date.fromisoformat(day)
+    hh, mm = (int(x) for x in hhmm.split(":"))
+    at = pd.Timestamp(day.year, day.month, day.day, hh, mm, tz=IST)
+    now = pd.Timestamp.now(tz=IST)
+    if at > now:
+        return {"error": "That time hasn't come yet."}
+    key = f"strategy_tm_{day}_{hhmm}"
+    with _lock:
+        s = magic._cached(key, 60, lambda: build(at))
+    if not s:
+        return {"error": "Not enough NIFTY candles for that day and time (holiday, weekend, before 09:20, or older than the last 4 trading days)."}
+    out = _public(s)
+    out["replay"] = {"date": day.isoformat(), "time": hhmm}
+    out["outcome"] = _simulate(s, at)
+    return out
 
 
 # --------------------------------------------------------------------------

@@ -274,7 +274,8 @@ function safe(name, fn) {
 function renderClosedNote() {
   const m = state.market, box = $("#closedNote");
   const d = state.data;
-  const live = ["intraday", "smc", "magic", "options"].includes(state.mode) && !(state.mode === "intraday" && state.replay);
+  const live = ["intraday", "smc", "magic", "options"].includes(state.mode) && !(state.mode === "intraday" && state.replay)
+    && !(state.mode === "options" && os_.tm);
   if (!m || m.status === "open" || !live) { box.hidden = true; return; }
   const day = d && d.as_of_day ? DAY_FMT(d.as_of_day) : "the last trading day";
   const what = m.status === "pre" ? "Pre-open (9:00–9:15)" : m.label;
@@ -1416,7 +1417,7 @@ function moveIndicator() {
 }
 
 // ---------- Options Strategy (NIFTY) ----------
-const os_ = { data: null, ai: null, aiBusy: false };
+const os_ = { data: null, ai: null, aiBusy: false, tm: null, days: [] };  // tm: {date, time} = time machine
 const INR = (v, d = 0) => (v == null ? "—" : "₹" + Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d }));
 const PTS = (v) => Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 
@@ -1424,21 +1425,24 @@ async function loadStrategy(force = false) {
   const btn = $("#refresh");
   btn.disabled = true; btn.querySelector("span").textContent = "Loading…";
   try {
-    const r = await fetch("/api/strategy");
+    const want = os_.tm ? `${os_.tm.date} ${os_.tm.time}` : "";
+    const r = await fetch(os_.tm ? `/api/strategy?date=${os_.tm.date}&time=${os_.tm.time}` : "/api/strategy");
     if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search); return; }
     const d = await r.json();
-    if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
-    if (state.mode !== "options") return;
+    if (d.tm_days) os_.days = d.tm_days;
+    if (!r.ok || d.error) { renderOsTm(); throw new Error(d.error || `HTTP ${r.status}`); }
+    if (state.mode !== "options" || want !== (os_.tm ? `${os_.tm.date} ${os_.tm.time}` : "")) return;  // changed meanwhile
     const sameIdea = os_.data && aiKey(os_.data) === aiKey(d);
     os_.data = d;
     if (!sameIdea) os_.ai = null;
     state.market = d.market;
     renderHeader({ indices: d.bar || [], market: d.market });
     renderClosedNote();
+    renderOsTm();
     renderStrategy();
     ptRefresh();
     $("#foot").textContent = `Options Strategy · ${d.source === "live" ? "live premiums from " + (FEED_TXT[d.feed] || d.feed) : "premiums estimated (Black-Scholes, India VIX)"} · updated ${new Date().toLocaleTimeString("en-IN")}`;
-    if (d.ai && !os_.ai && force !== "noai") loadStrategyAi();
+    if (d.ai && !os_.ai && !d.replay) loadStrategyAi();
   } catch (e) {
     $("#osBody").innerHTML = `<div class="card os-err">Couldn't build a strategy: ${esc(e.message)}. Press <b>Refresh</b> to try again.</div>`;
     $("#foot").textContent = `Options Strategy failed: ${e.message}`;
@@ -1474,7 +1478,8 @@ function renderAiBox() {
   const box = $("#osAi"); if (!box) return;
   const d = os_.data, a = os_.ai;
   let body;
-  if (!d.ai) body = `<p class="muted">AI write-up is off. Add <code>ANTHROPIC_API_KEY</code> in the Render environment to turn it on. The strategy and numbers above work without it.</p>`;
+  if (d.replay) body = `<p class="muted">The AI explanation is written for the live plan only. Press <b>● Live</b> above to see it.</p>`;
+  else if (!d.ai) body = `<p class="muted">AI write-up is off. Add <code>ANTHROPIC_API_KEY</code> in the Render environment to turn it on. The strategy and numbers above work without it.</p>`;
   else if (!a || a.busy) body = `<p class="os-ai-wait"><span class="spin"></span> Claude is writing the explanation…</p>`;
   else if (a.error) body = `<p class="muted">${esc(a.error)}</p><button class="btn ghost sm" id="osAiRetry">Try again</button>`;
   else body = a.text.split(/\n\s*\n|\n(?=[A-Z][a-z ]+:)/).filter((p) => p.trim()).map((p) => {
@@ -1532,10 +1537,11 @@ function renderStrategy() {
       <td class="mono">${l.symbol}</td><td class="mono num">${INR(l.premium, 2)}${l.live ? ` <i class="os-live" title="Live premium">●</i>` : ""}</td><td class="mono num muted os-iv">${l.iv}%</td></tr>`).join("");
   const rr = n.rr == null ? (n.max_profit == null ? "Open-ended" : "—") : credit ? `1 : ${(1 / n.rr).toFixed(2)}` : `1 : ${n.rr.toFixed(2)}`;
   const rrNote = credit ? "risk : reward is shown as reward 1 for risk x — credit trades win more often but risk more" : "risk 1 for reward x";
-  $("#osBody").innerHTML = `
+  $("#osBody").innerHTML = `${d.outcome ? outcomeCard(d) : ""}
   <div class="os-grid">
     <div class="os-left">
       <div class="card os-reco t-${tone}">
+        ${d.replay ? `<div class="os-asat">⏱ Plan as at <b>${d.replay.time}</b> on <b>${DAY_FMT(d.replay.date)}</b> · Nifty ${PTS(d.spot)}</div>` : ""}
         <div class="os-view"><span class="os-pill ${tone}">${v.label}</span><span class="muted">Market score ${v.bias > 0 ? "+" : ""}${v.bias}</span></div>
         <div class="os-meter"><i style="left:${pos}%"></i></div>
         <h2 class="os-name">${s.name} <small class="os-side ${s.side}">${credit ? "Credit · you receive" : "Debit · you pay"}</small></h2>
@@ -1543,11 +1549,11 @@ function renderStrategy() {
         <p class="os-why">${s.reason}</p>
         <table class="os-legs"><thead><tr><th></th><th>Contract</th><th class="num">Premium</th><th class="num os-iv">IV</th></tr></thead><tbody>${legs}</tbody></table>
         <div class="os-src muted">${d.source === "live" ? "● Live premiums" : "Estimated premiums (no live option feed) — check live prices in your broker"} · Expiry ${exp} (${d.days_to_expiry} day${d.days_to_expiry === 1 ? "" : "s"}, ${+d.sessions_left.toFixed(1)} trading session${d.sessions_left === 1 ? "" : "s"} left) · Lot ${d.lot}</div>
-        <div class="os-paper-add">
+        ${d.replay ? `<p class="muted os-paper-off">Paper trading is for the live plan. Premiums above are modelled for that time (Black-Scholes, India VIX then).</p>` : `<div class="os-paper-add">
           <label>Lots <input type="number" id="osLots" min="1" max="50" step="1" value="${ptLots()}"></label>
           <button class="btn primary sm" id="osPaperBtn" type="button">📝 Paper trade this</button>
           <span class="muted" id="osPaperMsg"></span>
-        </div>
+        </div>`}
       </div>
       <div class="card os-nums">
         <h3>Risk and reward · per lot (${d.lot} qty)</h3>
@@ -1590,8 +1596,8 @@ function renderStrategy() {
   </div>
   <div class="card os-paper" id="osPaper"></div>`;
   renderAiBox();
-  $("#osPaperBtn").onclick = ptAdd;
-  $("#osLots").onchange = (e) => { try { localStorage.setItem("paperLots", String(ptLotsFrom(e.target.value))); } catch {} };
+  if ($("#osPaperBtn")) $("#osPaperBtn").onclick = ptAdd;
+  if ($("#osLots")) $("#osLots").onchange = (e) => { try { localStorage.setItem("paperLots", String(ptLotsFrom(e.target.value))); } catch {} };
   ptRender();
 }
 
@@ -1740,6 +1746,83 @@ function ptRender() {
   box.onclick = ptAct;
 }
 
+// ---------- Options Strategy time machine ----------
+function osTmSet(tm) {
+  os_.tm = tm; os_.ai = null;
+  const u = new URL(location.href);
+  if (tm) { u.searchParams.set("date", tm.date); u.searchParams.set("at", tm.time); }
+  else { u.searchParams.delete("date"); u.searchParams.delete("at"); }
+  history.replaceState(null, "", u);
+  renderOsTm(); renderClosedNote();
+  loadStrategy();
+}
+
+function renderOsTm() {
+  const box = $("#osTm"); if (!box) return;
+  const days = os_.days || [], tm = os_.tm;
+  const open = state.market && state.market.status === "open";
+  const day = tm ? tm.date : days[0] || istToday();
+  const upto = open && day === istToday() ? istSlot() : "99:99";  // today: only times that have passed
+  const times = TM_TIMES.filter((t) => t <= upto);
+  const quick = ["09:30", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00"].filter((t) => t <= upto);
+  box.innerHTML = `
+    <div class="os-tm-row">
+      <span class="os-tm-t">⏱ Time machine</span>
+      <button class="chip ${tm ? "" : "on"}" data-live="1">● Live</button>
+      <select id="osTmDay" aria-label="Day">${days.map((x) => `<option value="${x}" ${x === day ? "selected" : ""}>${DAY_FMT(x)}</option>`).join("")}</select>
+      <select id="osTmTime" aria-label="Time"><option value="">Time…</option>${times.map((t) => `<option ${tm && tm.time === t ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <span class="os-tm-q">${quick.map((t) => `<button class="chip ${tm && tm.time === t ? "on" : ""}" data-t="${t}">${t}</button>`).join("")}</span>
+    </div>
+    <p class="muted os-tm-hint">${tm ? `Showing the plan the engine would have made at <b>${tm.time}</b> on <b>${DAY_FMT(tm.date)}</b>, and what happened if you took it.` : "Pick a day and time to see the plan the engine would have made then, and whether it ended in profit or loss."}</p>`;
+  box.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.live) return osTmSet(null);
+    if (b.dataset.t) osTmSet({ date: $("#osTmDay").value || day, time: b.dataset.t });
+  };
+  $("#osTmTime").onchange = (e) => { if (e.target.value) osTmSet({ date: $("#osTmDay").value, time: e.target.value }); };
+  $("#osTmDay").onchange = (e) => {
+    const t = (tm && tm.time) || "09:30";
+    osTmSet({ date: e.target.value, time: t });
+  };
+}
+
+function outcomeCard(d) {
+  const o = d.outcome, lot = d.lot;
+  const cls = { target: "win", stop: "loss", time: "done", open: "open", none: "done" }[o.state] || "done";
+  const money = (v) => `<b class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${v > 0 ? "+" : v < 0 ? "−" : ""}${INR(Math.abs(v))}</b>`;
+  const verdict = o.state === "none" ? "" : o.pnl_lot > 0 ? "in profit" : o.pnl_lot < 0 ? "in loss" : "flat";
+  const when = o.state === "open" ? `as of ${o.time}` : o.time ? `at ${o.time}` : "";
+  return `<div class="card os-out ${cls}">
+    <h3>If you took this at ${d.replay.time} on ${DAY_FMT(d.replay.date)}</h3>
+    <div class="os-out-top">
+      <span class="pt-st ${cls}">${esc(o.label)}</span>
+      ${o.state === "none" ? "" : `<span class="os-out-pl">${money(o.pnl_lot)} <small>per lot ${when}</small></span>`}
+    </div>
+    ${o.state === "none" ? `<p class="muted">${esc(o.label)}.</p>` : `<div class="os-out-grid"><div>
+    <p class="os-out-say">You would be <b class="${o.pnl_lot > 0 ? "up" : o.pnl_lot < 0 ? "down" : ""}">${verdict}</b>${o.state === "open" ? " (trade still open)" : ""}: ${money(o.pnl_lot)} per lot (${lot} qty) · Nifty ${PTS(o.spot)}.</p>
+    <div class="os-out-kv"><span>Best seen ${money(o.best_lot)}</span><span>Worst seen ${money(o.worst_lot)}</span><span>Target +${INR(o.target_lot)} · Stop −${INR(o.stop_lot)}</span></div>
+    </div>${outcomeSvg(o)}</div>`}
+    <small class="muted">Premiums re-modelled on each 5-minute close (Black-Scholes, India VIX at that time). Target and stop are checked on 5-minute closes; open trades are closed at 15:15 the day before expiry. Real fills, slippage and costs will differ.</small>
+  </div>`;
+}
+
+function outcomeSvg(o) {
+  const p = o.path; if (!p || p.length < 2) return "";
+  const phone = window.innerWidth < 560;
+  const W = phone ? 360 : 600, H = phone ? 170 : 150, L = 8, R = 8, T = 10, B = 18;
+  const ys = p.map((x) => x.pnl).concat([o.target_lot, -o.stop_lot, 0]);
+  let lo = Math.min(...ys), hi = Math.max(...ys); const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+  const x = (i) => L + i / (p.length - 1) * (W - L - R);
+  const y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  const line = p.map((pt, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(pt.pnl).toFixed(1)}`).join("");
+  const lvl = (v, c, t) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="${c}"/><text x="${W - R - 2}" y="${y(v) - 3}" text-anchor="end" class="os-tick">${t}</text>`;
+  return `<svg class="os-out-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="P&L path">
+    ${lvl(o.target_lot, "os-lv-t", "Target")}${lvl(-o.stop_lot, "os-lv-s", "Stop")}${lvl(0, "os-zero", "")}
+    <path d="${line}" class="os-out-line ${o.pnl_lot >= 0 ? "pos" : "neg"}"/>
+    <text x="${L}" y="${H - 4}" class="os-tick">${p[0].t}</text><text x="${W - R}" y="${H - 4}" text-anchor="end" class="os-tick">${p[p.length - 1].t}</text>
+  </svg>`;
+}
+
 function tickClock() {
   $("#clock").textContent = new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) + " IST";
 }
@@ -1869,6 +1952,7 @@ async function init() {
   const p = new URLSearchParams(location.search);
   setMode(["swing", "reversal", "magic", "smc", "chart", "options"].includes(p.get("mode")) ? p.get("mode") : "intraday");
   if (state.mode === "chart") ctInit(p);
+  if (state.mode === "options" && p.get("at") && p.get("date")) os_.tm = { date: p.get("date"), time: p.get("at") };
   if (state.mode === "intraday" && p.get("at")) state.replay = { date: p.get("date") || "", time: p.get("at") };
   if (p.get("index")) mg.sel = p.get("index").toUpperCase();
   if (p.get("view") === "index") {

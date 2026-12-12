@@ -3,7 +3,7 @@
 A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
 **SMC (Smart Money Concepts)** setups, plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX
 option trades, and an **Options Strategy** tab that builds a NIFTY spread / condor with risk-reward from the market
-view. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator · Options Strategy**. The Intraday tab has a **Time machine**
+view and lets you **paper trade** it. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator · Options Strategy**. The Intraday tab has a **Time machine**
 to replay the scan at any time of day and see which signals hit their target or stop.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
@@ -365,7 +365,8 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 
 ## Options Strategy (NIFTY)
 Open the **Options Strategy** tab. The engine reads the market, picks a NIFTY option strategy and works out the
-strikes, risk and reward. Claude (AI) then explains the trade in plain English. The top-right button reads **Refresh**.
+strikes, risk and reward. Claude (AI) then explains the trade in plain English, and you can paper trade it (see
+[Paper trades](#paper-trades)) or look back at an earlier time (see [Time machine](#time-machine-options-strategy)). The top-right button reads **Refresh**.
 
 1. **Market score (−100 to +100)** = 60% daily trend + 40% intraday Magic score.
    - Daily trend: Nifty above its 20-day EMA (±25), 20 EMA above 50 EMA (±25), RSI above 55 / below 45 (±20),
@@ -397,6 +398,26 @@ strikes, risk and reward. Claude (AI) then explains the trade in plain English. 
    - Credit trades: book at 50% of the credit. Stop when the loss equals the credit, or on a close beyond the sold strike.
    - Debit trades: book at 70% of max profit (at most 1.5× the debit). Stop at half the debit.
    - Both: close by the day before expiry.
+
+### Time machine (Options Strategy)
+See what the plan was at an earlier time and how it would have turned out. At the top of the tab, pick a **day**
+(the last 4 trading days) and a **time** (any 5-minute step, or the quick buttons 09:30 … 15:00). **● Live** goes back.
+- **The plan** is built from only what was known then: 5-minute candles finished by that time, daily bars before that
+  day plus one built from that day's candles so far, and India VIX at that time. Premiums are modelled
+  (Black-Scholes), because past live option prices aren't stored. The card shows "⏱ Plan as at 09:30 on Thu, 10 Dec".
+- **"If you took this at …"** follows the trade on every later 5-minute close, re-pricing each leg with India VIX at
+  that candle. It ends at the first of:
+  - **Target hit**
+  - **Stop hit**
+  - **Time exit**: 15:15 the day before expiry
+  - **Still open**: the result so far
+- It shows the P&L per lot (in profit or in loss), Nifty at that point, the best and worst P&L seen, and a P&L path
+  with the target and stop lines.
+- Paper trading and the AI explanation are for the live plan only.
+- Link: `/?mode=options&date=2026-12-10&at=09:30` (data: `/api/strategy?date=2026-12-10&time=09:30`).
+
+Example (10 Dec 09:30): strongly bullish → Bull Call Spread 26000/26300 CE, stop hit at 14:10 (−₹3,757 per lot).
+On 9 Dec 11:00 the market was neutral → Iron Condor, target hit on 11 Dec 12:40 (+₹1,661 per lot).
 
 ### Paper trades
 Practise a strategy without real money. Under the contracts, set **Lots** and press **📝 Paper trade this**. The trade
@@ -450,6 +471,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 - Symbols the Chart tab knows: `/api/symbols`
 - Magic Indicator: `/?mode=magic&index=NIFTY`
 - Options Strategy: `/?mode=options` (data: `/api/strategy`; paper-trade prices: POST `/api/strategy/value`)
+- Options Strategy time machine: `/?mode=options&date=2026-12-10&at=09:30` (data: `/api/strategy?date=2026-12-10&time=09:30`)
 - Magic chart full-screen in its own tab: `/?mode=magic&index=NIFTY&full=1`
 
 ## Project files
@@ -464,7 +486,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 | `fundamentals.py` | Fundamental score 0–100 (profit, ROE, debt, growth, cash flow, P/E) from Yahoo; `python fundamentals.py` rebuilds `data/fundamentals.json` |
 | `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
-| `strategy.py` | Options Strategy: market view, strategy choice, strikes, payoff, risk-reward, chance of profit; paper-trade pricing and expiry settlement; optional Claude write-up |
+| `strategy.py` | Options Strategy: market view, strategy choice, strikes, payoff, risk-reward, chance of profit; time machine (plan at a past time + what happened after); paper-trade pricing and expiry settlement; optional Claude write-up |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
 | `universe.py` | Loads the stock lists and company names from `data/`; index tickers; Chart tab index names (`CHART_INDICES`) |
@@ -492,7 +514,8 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 **On phones** every card fits the screen width: the stock drawer's checklist, trade plan and position box shrink to
 fit (the position box becomes a 2 × 2 grid), and the index cards' mini charts sit below the price instead of over it.
 On the Options Strategy tab the cards stack in one column, the contract table drops the IV column, and the payoff chart
-uses fewer, larger price labels.
+uses fewer, larger price labels. Each paper trade becomes a small stacked card (label above each value) instead of a
+wide table row.
 
 **Midnight Gold.** Dark mode (the default on dark-mode devices): deep navy with a gold → amber brand gradient and a
 soft-blue third accent. Light mode: warm ivory with darker gold, orange and green, checked for contrast. The sun/moon
@@ -533,6 +556,8 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Options Strategy: "The ANTHROPIC_API_KEY was rejected" | The key is wrong or was revoked. Create a new one at console.anthropic.com and replace it on Render. |
 | Options Strategy: premiums differ from my broker | Without Groww they are estimates (Black-Scholes with India VIX). Connect Groww for live premiums. |
 | Options Strategy: premiums changed while the market was closed | Fixed: time to expiry now counts trading sessions only, so estimates stay put overnight and at weekends. Hard-refresh (Cmd + Shift + R) if you still see it. |
+| Options time machine: "Not enough NIFTY candles for that day and time" | Pick one of the listed days (the last 4 trading days) and a time from 09:20 on. Weekends and holidays have no candles. |
+| Options time machine: premiums differ from what the broker showed then | Past premiums are modelled (Black-Scholes, India VIX at that time), not the real option prices. Treat the result as a guide. |
 | Paper trades are missing | They're saved in the browser you used (phone and laptop keep separate lists). Clearing site data or private / incognito windows also remove them. |
 | A paper trade closed well past its stop or target | Target and stop are checked only when the page refreshes. Keep the tab open with **Auto** on to check every 2 minutes. |
 | Options Strategy: two different ratios | **Max reward : max risk** = best vs worst case if held to expiry. **Planned target : stop** = what you make at the target vs lose at the stop. Both are correct. |
