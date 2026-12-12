@@ -2,7 +2,8 @@
 
 A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
 **SMC (Smart Money Concepts)** setups, plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX
-option trades. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator**. The Intraday tab has a **Time machine**
+option trades, and an **Options Strategy** tab that builds a NIFTY spread / condor with risk-reward from the market
+view. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator · Options Strategy**. The Intraday tab has a **Time machine**
 to replay the scan at any time of day and see which signals hit their target or stop.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
@@ -88,11 +89,13 @@ hides it; the scan carries on.
 ## When the market is closed
 Outside 9:15–15:30, at weekends and on holidays, the live tabs say so instead of looking live:
 - A note under the tabs: e.g. **"Weekend. Showing the last session (Fri, 11 Dec, as at 15:30). Signals show how that
-  session ended. They're not live trades until the market opens at 9:15."** (Intraday, SMC, Magic; pre-open says
+  session ended. They're not live trades until the market opens at 9:15."** (Intraday, SMC, Magic, Options Strategy; pre-open says
   "Pre-open".)
 - The time machine's **● Live** button reads **● Last session · Fri, 11 Dec 15:30**; the Market outlook says
   **"at the close on Fri, 11 Dec · market closed"** instead of "now".
 - Magic Indicator badges turn grey and read e.g. **"▲ BUY CALL · at close"**.
+- Options Strategy uses the last close. Its estimated premiums stay the same until the market opens, because time to
+  expiry counts trading sessions only.
 - Swing and Reversal are daily scans, so they work the same open or closed.
 
 ## Market holidays
@@ -386,7 +389,7 @@ strikes, risk and reward. Claude (AI) then explains the trade in plain English. 
    - **Debit spreads** (you pay): the first one that pays at least 1.5× the risk.
    - **Credit spreads and the condor** (you receive): risk at most 3× the reward and at least a 60% chance of profit.
      Among those, the highest chance of profit wins.
-5. **Numbers per lot:** credit or debit, max profit, max loss, reward : risk, chance of profit at expiry (from IV),
+5. **Numbers per lot:** credit or debit, max profit, max loss, max reward : max risk, chance of profit at expiry (from IV),
    and breakevens. A payoff chart shows P&L at expiry and today, with the expected range shaded.
    **Max reward : max risk** is best case vs worst case if held to expiry. The trade plan's **planned target : stop**
    is a different ratio: what you make at the target vs lose at the stop.
@@ -473,6 +476,8 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 ## Look and theme
 **On phones** every card fits the screen width: the stock drawer's checklist, trade plan and position box shrink to
 fit (the position box becomes a 2 × 2 grid), and the index cards' mini charts sit below the price instead of over it.
+On the Options Strategy tab the cards stack in one column, the contract table drops the IV column, and the payoff chart
+uses fewer, larger price labels.
 
 **Midnight Gold.** Dark mode (the default on dark-mode devices): deep navy with a gold → amber brand gradient and a
 soft-blue third accent. Light mode: warm ivory with darker gold, orange and green, checked for contrast. The sun/moon
@@ -512,6 +517,8 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Options Strategy: "AI write-up is off" | Add `ANTHROPIC_API_KEY` in Render → Environment, then Save, rebuild and deploy. |
 | Options Strategy: "The ANTHROPIC_API_KEY was rejected" | The key is wrong or was revoked. Create a new one at console.anthropic.com and replace it on Render. |
 | Options Strategy: premiums differ from my broker | Without Groww they are estimates (Black-Scholes with India VIX). Connect Groww for live premiums. |
+| Options Strategy: premiums changed while the market was closed | Fixed: time to expiry now counts trading sessions only, so estimates stay put overnight and at weekends. Hard-refresh (Cmd + Shift + R) if you still see it. |
+| Options Strategy: two different ratios | **Max reward : max risk** = best vs worst case if held to expiry. **Planned target : stop** = what you make at the target vs lose at the stop. Both are correct. |
 | Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
