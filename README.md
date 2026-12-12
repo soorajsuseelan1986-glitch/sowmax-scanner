@@ -3,8 +3,9 @@
 A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
 **SMC (Smart Money Concepts)** setups, plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX
 option trades, and an **Options Strategy** tab that builds a NIFTY spread / condor with risk-reward from the market
-view and lets you **paper trade** it. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator · Options Strategy**. The Intraday tab has a **Time machine**
-to replay the scan at any time of day and see which signals hit their target or stop.
+view and lets you **paper trade** it. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator · Options Strategy**.
+The Intraday and Options Strategy tabs each have a **Time machine**: replay the scan or the plan at any time of day
+and see whether it hit its target or stop.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
 - **Code:** https://github.com/soorajsuseelan1986-glitch/sowmax-scanner
@@ -95,7 +96,7 @@ Outside 9:15–15:30, at weekends and on holidays, the live tabs say so instead 
   **"at the close on Fri, 11 Dec · market closed"** instead of "now".
 - Magic Indicator badges turn grey and read e.g. **"▲ BUY CALL · at close"**.
 - Options Strategy uses the last close. Its estimated premiums stay the same until the market opens, because time to
-  expiry counts trading sessions only.
+  expiry counts trading sessions only. In its time machine the closed-market note is hidden (a past plan isn't live).
 - Swing and Reversal are daily scans, so they work the same open or closed.
 
 ## Market holidays
@@ -515,7 +516,8 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 fit (the position box becomes a 2 × 2 grid), and the index cards' mini charts sit below the price instead of over it.
 On the Options Strategy tab the cards stack in one column, the contract table drops the IV column, and the payoff chart
 uses fewer, larger price labels. Each paper trade becomes a small stacked card (label above each value) instead of a
-wide table row.
+wide table row. In the time machine the day and time pickers wrap onto their own lines, and the "If you took this"
+card sits right under them, above the plan.
 
 **Midnight Gold.** Dark mode (the default on dark-mode devices): deep navy with a gold → amber brand gradient and a
 soft-blue third accent. Light mode: warm ivory with darker gold, orange and green, checked for contrast. The sun/moon
