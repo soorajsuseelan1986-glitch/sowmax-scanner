@@ -356,7 +356,8 @@ come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type y
 - Intraday time machine: `/?mode=intraday&at=09:20&date=2026-12-10` (leave out `date` for the latest day)
 - Intraday backtest: `/?mode=intraday&bt=1` (data: `/api/backtest?universe=nifty50`)
 - Live intraday scan data `/api/scan/intraday?universe=nifty50` includes `as_of` (time of the newest candle, e.g.
-  `"10:42"`), `as_of_day` and `tm_days` (days the time machine can replay)
+  `"10:42"`), `as_of_day` and `tm_days` (days the time machine can replay). Each intraday result has `since` (e.g. `"09:45"`),
+  `since_bars` (5-min candles the signal has held) and `since_from` (the signal before it, or `null` if since the open)
 - SMC tab: `/?mode=smc`
 - Swing reversal setups: `/?mode=reversal` (data: `/api/scan/reversal?universe=nifty50`)
 - Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
@@ -434,6 +435,8 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | No stocks after the "Scanning…" pop-up closes | Read the line at the bottom of the page. **"Scan failed: HTTP 500"** is a server error: check the Render logs. **"HTTP 401"** means the login expired; the page now sends you to the login screen by itself. A failed scan is retried once automatically, and the table explains what went wrong instead of staying blank. Set `SECRET_KEY` on Render so a restart doesn't log you out. |
 | Reversal: Fundamentals shows "—" | Yahoo has no fundamentals for that stock (often new listings). Run `python fundamentals.py` on your Mac to rebuild `data/fundamentals.json`, then push. |
 | Reversal: fundamentals look out of date | Yahoo can lag quarterly results by a few weeks. The server refreshes entries older than a week in the background; if Yahoo blocks Render, rebuild the snapshot on your Mac (`python fundamentals.py`) and push. The drawer shows the "as of" date. |
+| Intraday: Since shows "—" | Rare: the per-candle check disagreed with the scan's score, so no time is shown rather than a wrong one. It clears on the next refresh. |
+| Intraday: a Since time is the current minute | That signal appeared on the candle still forming; the time moves to the candle's end once it finishes. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
 | Time machine: a later time today isn't in the list | During market hours today only lists times that have passed (up to the latest finished 5-min candle). It grows by itself with auto-refresh, or press Scan now. |
