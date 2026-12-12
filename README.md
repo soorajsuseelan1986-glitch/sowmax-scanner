@@ -83,6 +83,16 @@ hides it; the scan carries on.
   stock table from showing; the bottom line then names the card that couldn't be drawn.
 - Auto-refresh skips a turn while a scan is still running, so slow scans (e.g. Nifty 500) don't pile up.
 
+## When the market is closed
+Outside 9:15–15:30, at weekends and on holidays, the live tabs say so instead of looking live:
+- A note under the tabs: e.g. **"Weekend. Showing the last session (Fri, 11 Dec, as at 15:30). Signals show how that
+  session ended. They're not live trades until the market opens at 9:15."** (Intraday, SMC, Magic; pre-open says
+  "Pre-open".)
+- The time machine's **● Live** button reads **● Last session · Fri, 11 Dec 15:30**; the Market outlook says
+  **"at the close on Fri, 11 Dec · market closed"** instead of "now".
+- Magic Indicator badges turn grey and read e.g. **"▲ BUY CALL · at close"**.
+- Swing and Reversal are daily scans, so they work the same open or closed.
+
 ## Market holidays
 NSE trading holidays are in [`market_calendar.py`](market_calendar.py) (from NSE circular NSE/FAOP/71777 for 2026).
 On a holiday the top bar shows **Market holiday**, and without Groww, a Magic Indicator expiry that falls on a holiday
@@ -443,6 +453,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Time machine: an older day isn't in the list | Only the last 4 trading days are kept (the intraday data covers 5 days, and each replay needs the day before for previous-day high/low). |
 | Scans slow while a backtest runs | Fixed: the backtest now runs in the background and pauses for scans. If scans are still slow, read the footer ("scanned in …s"): on Render's free plan Nifty 500 takes minutes; Nifty 50 should take seconds. |
 | Time machine is slow the first time on Nifty 500 | It downloads the day's 5-min candles for all 500 stocks once (about a minute). After that, every time and day is instant. |
+| Chart tab: the index cards stay as grey boxes | They load from `/api/header`; if the data feed is slow they fill in on the next try (open the Chart tab again). |
 | Chart tab: nothing opens after entering a symbol | Chrome blocked the new tab. Click the pop-up icon at the right of the address bar and allow pop-ups for the site (or it opens in the same tab). |
 | Chart tab: "No chart found for …" | The symbol isn't known: pick one from the suggestions (NSE symbol, e.g. `M&M`, `BAJAJ-AUTO`) or an index name (`NIFTY`, `BANKNIFTY`, `SENSEX`). |
 | Run SMC: "Not enough candles on this timeframe" | The engine needs at least 120 candles. Switch to a shorter timeframe (e.g. 15m or 1D). |

@@ -251,7 +251,7 @@ async function load(force = false, quiet = false, retry = 0) {
     if (!quiet && my === loadSeq) {
       loadBusy = false;
       btn.disabled = false;
-      btn.querySelector("span").textContent = "Scan now";
+      btn.querySelector("span").textContent = state.mode === "magic" ? "Refresh" : "Scan now";
       $("#loading").hidden = true;
       scanModalStop();
     }
@@ -269,6 +269,18 @@ function safe(name, fn) {
   try { fn(); } catch (e) { console.error(`render ${name} failed`, e); state.renderErr = name; }
 }
 
+// "Market closed" note for the live tabs: what the page is showing when nothing is trading.
+function renderClosedNote() {
+  const m = state.market, box = $("#closedNote");
+  const d = state.data;
+  const live = ["intraday", "smc", "magic"].includes(state.mode) && !(state.mode === "intraday" && state.replay);
+  if (!m || m.status === "open" || !live) { box.hidden = true; return; }
+  const day = d && d.as_of_day ? DAY_FMT(d.as_of_day) : "the last trading day";
+  const what = m.status === "pre" ? "Pre-open (9:00–9:15)" : m.label;
+  box.innerHTML = `<b>${what}.</b> Showing the last session (${day}${d && d.as_of && state.mode === "intraday" ? `, as at ${d.as_of}` : ""}). Signals show how that session ended. They're not live trades until the market opens at 9:15.`;
+  box.hidden = false;
+}
+
 function renderAll() {
   const d = state.data;
   state.renderErr = null;
@@ -279,6 +291,7 @@ function renderAll() {
   safe("picks", () => renderPicks(d.results));
   safe("time machine", () => renderTm(d));
   safe("outlook", () => renderOutlook(d));
+  safe("closed note", renderClosedNote);
   const t = new Date(d.updated);
   $("#foot").textContent = (d.replay ? `Time machine: ${DAY_FMT(d.replay.date)} at ${d.replay.time} · ` : "") +
     `${d.universe_name} · ${d.results.length} stocks scanned in ${d.elapsed}s · updated ${t.toLocaleTimeString("en-IN")}` +
@@ -312,6 +325,7 @@ function spark(pts, prev, up) {
 }
 
 function renderHeader(d) {
+  if (d.market) state.market = d.market;
   if (d.indices.length) {
     $("#indices").innerHTML = d.indices.map((i) =>
       `<div class="idx"><div class="nm">${i.name}</div><div class="v">${fmt(i.ltp)}</div>
@@ -484,7 +498,10 @@ function renderTm(d) {
   $("#tmQuick").innerHTML = quick.map((t) => `<button class="chip ${r && r.time === t ? "on" : ""}" data-t="${t}">${t}${live && t === times[times.length - 1] ? " · latest" : ""}</button>`).join("")
     + (live ? `<span class="tm-hint">Live market: today's scan at any time so far, with what happened since</span>` : "");
   $("#tmLive").classList.toggle("on", !r);
-  $("#tmLive").innerHTML = !r && d && d.as_of ? `● Live · as at ${d.as_of}` : "● Live";
+  const shut = d && d.market && d.market.status !== "open";
+  $("#tmLive").innerHTML = !r && d && d.as_of
+    ? (shut ? `● Last session · ${d.as_of_day ? DAY_FMT(d.as_of_day) + " " : ""}${d.as_of}` : `● Live · as at ${d.as_of}`)
+    : shut ? "● Last session" : "● Live";
   const days = r ? r.days : (d && d.tm_days) || [];
   $("#tmDate").innerHTML = days.length ? days.map((x) => `<option value="${x}">${x === istToday() ? "Today · " : ""}${DAY_FMT(x)}</option>`).join("") : `<option value="">Pick a day</option>`;
   $("#tmDate").value = days.includes(day) ? day : days[days.length - 1] || "";
@@ -518,7 +535,9 @@ function renderOutlook(d) {
   if (box.hidden) return;
   const V = { Up: ["up", "▲", "Likely to go UP"], Down: ["down", "▼", "Likely to go DOWN"], Sideways: ["side", "◆", "Likely SIDEWAYS"] }[o.view];
   const pos = (o.score + 100) / 2;
-  const when = d.replay ? `as at ${d.replay.time} on ${DAY_FMT(d.replay.date)}` : "now";
+  const shut = !d.replay && d.market && d.market.status !== "open";
+  const when = d.replay ? `as at ${d.replay.time} on ${DAY_FMT(d.replay.date)}`
+    : shut ? `at the close${d.as_of_day ? ` on ${DAY_FMT(d.as_of_day)}` : ""} · market closed` : "now";
   const ck = o.check;
   box.innerHTML = `
     <div class="ol-main ${V[0]}">
@@ -1001,12 +1020,13 @@ async function loadMagic() {
     const d = await r.json();
     renderHeader({ indices: d.bar || [], market: d.market });
     renderMagicCards(d.indices);
+    renderClosedNote();
     $("#foot").textContent = `Magic Indicator · updated ${new Date().toLocaleTimeString("en-IN")}`;
     if (mg.sel) await loadMagicDetail(mg.sel, true);
   } catch (e) {
     $("#foot").textContent = `Magic Indicator failed: ${e.message}`;
   } finally {
-    btn.disabled = false; btn.querySelector("span").textContent = "Scan now";
+    btn.disabled = false; btn.querySelector("span").textContent = state.mode === "magic" ? "Refresh" : "Scan now";
   }
 }
 
@@ -1015,7 +1035,7 @@ function renderMagicCards(list) {
     const pos = (i.score + 100) / 2;
     return `<button class="mg-card ${mg.sel === i.key ? "sel" : ""}" data-k="${i.key}">
       <div class="top"><div><div class="nm">${i.name}</div><div class="ex">${i.exchange} · Index options</div></div>
-        <span class="sigbadge ${i.signal}">${SIG_TXT[i.signal]}</span></div>
+        <span class="sigbadge ${i.signal} ${state.market && state.market.status !== "open" ? "closed" : ""}" title="${state.market && state.market.status !== "open" ? "Market closed: this is how the last session ended, not a live trade" : ""}">${SIG_TXT[i.signal]}${state.market && state.market.status !== "open" ? " · at close" : ""}</span></div>
       <div class="px">${fmt(i.ltp)}</div>
       <div class="ch ${cls(i.chg)}">${i.pts > 0 ? "+" : ""}${fmt(i.pts)} (${pct(i.chg)})</div>
       ${spark(i.spark, i.prev, i.chg >= 0).replace("<svg", '<svg class="sp"')}
@@ -1365,7 +1385,15 @@ function ctInit(p) {
 }
 
 // In the chart's own tab: draw / refresh it (force = fresh candles, keep zoom). In the main page: ask which chart.
+async function loadHeaderBar() {
+  try {
+    const d = await (await fetch("/api/header")).json();
+    if (d && d.market) { renderHeader({ indices: d.bar || [], market: d.market }); state.market = d.market; renderClosedNote(); }
+  } catch { /* the cards keep their loading shimmer */ }
+}
+
 function loadChartTab(force) {
+  if (force || $("#indices .skel")) loadHeaderBar();
   if (!ct.full) { ctShowAsk(); return; }
   if (!ct.data) return ctDraw(true);
   return ctDraw(!!force, true);
@@ -1402,6 +1430,11 @@ function setMode(mode) {
   state.mode = mode;
   $$(".mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === (mode === "reversal" ? "swing" : mode)));
   $("#swingSub").hidden = !["swing", "reversal"].includes(mode);
+  // Chart tab has its own controls: hide Scan now / Auto there; Magic's button just refreshes
+  $("#refresh").hidden = mode === "chart";
+  $(".actions .toggle").hidden = mode === "chart";
+  $("#refresh span").textContent = mode === "magic" ? "Refresh" : "Scan now";
+  renderClosedNote();
   $$("#swingSub [data-m]").forEach((x) => x.classList.toggle("on", x.dataset.m === mode));
   const isMagic = mode === "magic", isChart = mode === "chart", noScan = isMagic || isChart;
   $("#magic").hidden = !isMagic;

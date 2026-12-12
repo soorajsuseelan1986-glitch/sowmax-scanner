@@ -117,7 +117,7 @@ h1 { margin: 0; font-size: clamp(28px, 3.2vw, 40px); line-height: 1.08; letter-s
 .idx .nm { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--muted); }
 .idx .v { font-family: var(--mono); font-weight: 700; font-size: 19px; margin-top: 4px; letter-spacing: -.02em; }
 .idx .c { font-family: var(--mono); font-size: 12px; font-weight: 600; }
-.idx svg { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 44px; }
+.idx svg { display: block; width: calc(100% + 32px); height: 36px; margin: 6px -16px -12px; }
 .skel { background: linear-gradient(90deg, var(--panel) 30%, var(--panel-2) 50%, var(--panel) 70%); background-size: 300% 100%; animation: shimmer 1.4s infinite; }
 @keyframes shimmer { to { background-position: -150% 0; } }
 
@@ -368,7 +368,7 @@ footer { margin-top: 18px; }
 .mg-card .ex { font-size: 11px; color: var(--muted); font-weight: 600; }
 .mg-card .px { font: 700 26px var(--mono); letter-spacing: -.03em; margin-top: 8px; }
 .mg-card .ch { font: 600 12.5px var(--mono); }
-.mg-card svg.sp { position: absolute; left: 0; right: 0; bottom: 34px; width: 100%; height: 50px; opacity: .9; }
+.mg-card svg.sp { display: block; width: calc(100% + 40px); height: 46px; margin: 8px -20px 26px; opacity: .9; }
 .mg-card .meter-row { position: absolute; left: 20px; right: 20px; bottom: 14px; display: flex; align-items: center; gap: 10px; font: 700 11.5px var(--mono); }
 .score-bar { position: relative; flex: 1; height: 6px; border-radius: 99px; background: linear-gradient(90deg, var(--down) 0%, var(--down-bg) 30%, var(--neutral-bg) 50%, var(--up-bg) 70%, var(--up) 100%); }
 .score-bar i { position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; background: var(--panel-solid); border: 3px solid var(--text); transform: translate(-50%, -50%); }
@@ -713,7 +713,8 @@ body.fullchart .hero-wave, body.fullchart .topbar::after { display: none !import
 .pos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
 .pos > div { padding: 8px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
 .pos small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
-.pos b { font: 700 14px var(--mono); }
+.pos > div b { display: block; font: 700 14px var(--mono); white-space: nowrap; }
+.pos { grid-column: 1 / -1; }  /* full width of the trade plan, not squeezed into one column */
 .pos p { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--muted); }
 @media (max-width: 560px) { .pos { grid-template-columns: repeat(2, 1fr); } .size-pop { right: auto; left: 0; } }
 
@@ -785,3 +786,16 @@ body.fullchart .hero-wave, body.fullchart .topbar::after { display: none !import
 .since small { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .since.fresh b { color: var(--brand-1); }
 .since.fresh small { color: var(--brand-1); font-weight: 700; }
+
+/* ---------- drawer on phones: nothing may push past the edge ---------- */
+.d-grid > * { min-width: 0; }
+.checks li { grid-template-columns: 26px minmax(0, 1fr) auto; }
+.checks .dt { overflow-wrap: anywhere; }
+.plan { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.plan .v { overflow-wrap: anywhere; }
+.rr-l { flex-wrap: wrap; gap: 4px 10px; }
+
+/* ---------- market closed ---------- */
+.closed-note { margin: 12px 0 0; padding: 10px 14px; border-radius: 12px; font-size: 13px; color: var(--text-2); background: var(--panel-2); border: 1px dashed var(--line); }
+.closed-note b { color: var(--text); }
+.sigbadge.closed { background: var(--neutral-bg); color: var(--text-2); }

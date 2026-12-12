@@ -261,6 +261,14 @@ def smc_chart(symbol):
     return jsonify(r)
 
 
+@app.get("/api/header")
+def header():
+    """Index cards and market status only (the Chart tab has no scan to bring them)."""
+    from scanner import get_indices, market_status
+    status, label = market_status()
+    return jsonify({"bar": get_indices(), "market": {"status": status, "label": label}})
+
+
 @app.get("/api/magic")
 def magic_summary():
     from scanner import get_indices, market_status
