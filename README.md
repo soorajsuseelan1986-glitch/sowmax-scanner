@@ -562,6 +562,9 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 ## Troubleshooting
 | Problem | Likely cause / fix |
 |---|---|
+| The page still looks like the old version after an update | The browser kept the old styles. Hard-refresh: **Cmd + Shift + R** (Mac) or **Ctrl + Shift + R** (Windows). On a phone, close the tab and open the site again. |
+| Phone: only one Top pick, index card or filter chip shows per row | They're swipe rows: swipe sideways to see the rest (the edge of the next card peeks in). |
+| Stop → Target or Qty is cut off in the stock table | On screens narrower than about 1440 px the table scrolls sideways inside its box. Scroll it, or widen the window. |
 | "Login isn't set up yet" | `APP_USERNAME` / `APP_PASSWORD` missing on Render |
 | Scans come back empty | Yahoo is blocking Render's servers. Connect Groww. |
 | **Groww offline** | Hover over the chip for the error. Check the TOTP token and secret, and that the subscription is active. Groww logins are limited to 150 a day; after a failure the app waits 10 minutes before retrying. |
