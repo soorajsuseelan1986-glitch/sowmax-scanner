@@ -516,6 +516,11 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 On a laptop (1440 px wide) the whole stock table fits without sideways scrolling: Stop → Target and Qty are visible,
 and the Setups badges wrap three to a line.
 
+**Scrolling the stock table.** On a laptop or desktop (mouse or trackpad) the table sits in its own box as tall as the
+window. Its sideways scrollbar is always at the bottom of the screen, so you don't have to scroll to the last stock to
+move right, and the column headings stay pinned while you scroll down. The **Stock** column stays pinned on the left
+when you scroll right. On phones the page scrolls normally: swipe the table sideways anywhere.
+
 **On phones** the page is about half as long as before:
 - The heading shows just the title; the tagline and quote are hidden.
 - The index cards (NIFTY 50, BANK NIFTY, NIFTY IT, India VIX) are one row you swipe sideways.
@@ -564,7 +569,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 |---|---|
 | The page still looks like the old version after an update | The browser kept the old styles. Hard-refresh: **Cmd + Shift + R** (Mac) or **Ctrl + Shift + R** (Windows). On a phone, close the tab and open the site again. |
 | Phone: only one Top pick, index card or filter chip shows per row | They're swipe rows: swipe sideways to see the rest (the edge of the next card peeks in). |
-| Stop → Target or Qty is cut off in the stock table | On screens narrower than about 1440 px the table scrolls sideways inside its box. Scroll it, or widen the window. |
+| Stop → Target or Qty is cut off in the stock table | On screens narrower than about 1440 px the table scrolls sideways inside its box. Use the scrollbar at the bottom of the box (always on screen), Shift + mouse wheel, or a two-finger sideways swipe on a trackpad. The Stock column stays in view. |
 | "Login isn't set up yet" | `APP_USERNAME` / `APP_PASSWORD` missing on Render |
 | Scans come back empty | Yahoo is blocking Render's servers. Connect Groww. |
 | **Groww offline** | Hover over the chip for the error. Check the TOTP token and secret, and that the subscription is active. Groww logins are limited to 150 a day; after a failure the app waits 10 minutes before retrying. |

@@ -1008,3 +1008,16 @@ td.tagcell { min-width: 190px; max-width: 290px; }
   #tmQuick > * { flex: none; }
   .stat .k { font-size: 11px; }
 }
+
+/* ---------- Stock table: sideways scrolling without going to the bottom ---------- */
+/* Pinned Stock column, so the symbol stays in view while scrolling right */
+#tbl th:first-child, #tbl td:first-child { position: sticky; left: 0; }
+#tbl td:first-child { z-index: 1; background: var(--panel-solid); box-shadow: 1px 0 0 var(--line); }
+#tbl th:first-child { z-index: 3; box-shadow: 1px 0 0 var(--line); }
+#tbl tbody tr:hover td:first-child { background: color-mix(in srgb, var(--brand-1) 7%, var(--panel-solid));
+  box-shadow: inset 3px 0 0 var(--accent), 1px 0 0 var(--line); }
+/* Mouse / trackpad screens: the table gets its own window-high box, so its sideways scrollbar is always at the
+   bottom of the screen and the column headings stay pinned. Phones keep normal page scrolling (swipe the table). */
+@media (hover: hover) and (pointer: fine) {
+  .board .table-wrap { max-height: max(420px, calc(100vh - 150px)); overflow: auto; overscroll-behavior-x: contain; }
+}
