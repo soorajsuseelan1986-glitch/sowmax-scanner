@@ -512,7 +512,20 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
   Charts never wait for a running scan.
 
 ## Look and theme
-**On phones** every card fits the screen width: the stock drawer's checklist, trade plan and position box shrink to
+**Compact layout.** The heading, index cards and stat tiles are kept short, so the tables start higher up the page.
+On a laptop (1440 px wide) the whole stock table fits without sideways scrolling: Stop → Target and Qty are visible,
+and the Setups badges wrap three to a line.
+
+**On phones** the page is about half as long as before:
+- The heading shows just the title; the tagline and quote are hidden.
+- The index cards (NIFTY 50, BANK NIFTY, NIFTY IT, India VIX) are one row you swipe sideways.
+- Four stat tiles sit in one row. "Scanned" is hidden there, since the count shows above the table.
+- **Top picks** are one swipeable row for long ideas and one for short ideas (a card and a peek of the next),
+  instead of eight stacked cards.
+- The setup filter chips and the time machine's quick times are single swipeable lines.
+- The market outlook drops its footnote.
+
+Every card fits the screen width: the stock drawer's checklist, trade plan and position box shrink to
 fit (the position box becomes a 2 × 2 grid), and the index cards' mini charts sit below the price instead of over it.
 On the Options Strategy tab the cards stack in one column, the contract table drops the IV column, and the payoff chart
 uses fewer, larger price labels. Each paper trade becomes a small stacked card (label above each value) instead of a
@@ -520,11 +533,15 @@ wide table row. In the time machine the day and time pickers wrap onto their own
 card sits right under them, above the plan.
 
 **Midnight Gold.** Dark mode (the default on dark-mode devices): deep navy with a gold → amber brand gradient and a
-soft-blue third accent. Light mode: warm ivory with darker gold, orange and green, checked for contrast. The sun/moon
+soft-blue third accent. Cards are slightly more solid with clearer borders, and the background glows are toned down
+so they don't read as a stain. Light mode: warm ivory with darker gold, orange and green. Its grey small text is
+darker (`--muted` `#646a82`, about 5 : 1 on ivory) so labels stay readable. On the Options Strategy payoff chart the
+profit and loss areas are lighter. The sun/moon
 button in the top bar switches between them, and the choice is remembered per browser.
 
 - **Colours** are CSS variables at the top of [`static/style.css`](static/style.css): `:root` is light mode and
-  `:root[data-theme="dark"]` is dark mode. `--brand-1`, `--brand-2` and `--brand-3` drive the gradients, glows and
+  `:root[data-theme="dark"]` is dark mode. The layout changes above are in the "UI refresh" block near the end of
+  the file. `--brand-1`, `--brand-2` and `--brand-3` drive the gradients, glows and
   wave; `--on-brand` is the dark text used on gold buttons and tabs (white on gold is hard to read); `--up` / `--down`
   are gains and losses. The browser-tab icon and the logo have their colours written into `index.html` and
   `login.html`, so change those too if you change the brand colours.

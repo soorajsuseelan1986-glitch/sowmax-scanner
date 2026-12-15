@@ -391,8 +391,8 @@ function renderPicks(rs) {
       · net <b class="${cls(net)}">${net > 0 ? "+" : ""}${fmt(net)} pts</b> <small class="${cls(netPct)}">(avg ${pct(netPct)})</small></span>`;
   };
   $("#picks").innerHTML =
-    (bulls.length ? `<div class="picks-row-label up">▲ Long ideas ${tally(bulls)}</div>` + bulls.map((x) => card(x, "bull")).join("") : "") +
-    (bears.length ? `<div class="picks-row-label down">▼ Short ideas ${tally(bears)}</div>` + bears.map((x) => card(x, "bear")).join("") : "");
+    (bulls.length ? `<div class="picks-row-label up">▲ Long ideas ${tally(bulls)}</div><div class="picks-row">${bulls.map((x) => card(x, "bull")).join("")}</div>` : "") +
+    (bears.length ? `<div class="picks-row-label down">▼ Short ideas ${tally(bears)}</div><div class="picks-row">${bears.map((x) => card(x, "bear")).join("")}</div>` : "");
   $("#picksWrap .sec-head .muted").textContent = state.data.replay
     ? `Top 4 buys and sells as the scanner ranked them at ${state.data.replay.time}, and how they did afterwards`
     : "Highest-scoring stocks, ranked by signal strength and momentum";

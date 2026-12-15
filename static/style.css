@@ -9,7 +9,7 @@
   --line-2: #f1ece0;
   --text: #141a2e;
   --text-2: #3a4260;
-  --muted: #7c8199;
+  --muted: #646a82;      /* darker grey: readable small text on ivory (≈5:1) */
   --brand-1: #c08410;
   --brand-2: #ea580c;
   --brand-3: #3b82f6;
@@ -32,10 +32,10 @@
 :root[data-theme="dark"] {
   --bg: #0a0f1f;
   --bg-grad: radial-gradient(1100px 600px at 5% -15%, rgba(245, 185, 66, .13) 0%, transparent 60%), radial-gradient(900px 500px at 100% -5%, rgba(59, 130, 246, .12) 0%, transparent 55%);
-  --panel: rgba(17, 26, 46, .74);
+  --panel: rgba(19, 29, 52, .86);  /* a touch more solid: cards stand off the background */
   --panel-solid: #0f1729;
   --panel-2: rgba(255, 255, 255, .04);
-  --line: rgba(255, 255, 255, .08);
+  --line: rgba(255, 255, 255, .1);
   --line-2: rgba(255, 255, 255, .05);
   --text: #eef2fb;
   --text-2: #c5cde0;
@@ -943,3 +943,68 @@ body.fullchart .hero-wave, body.fullchart .topbar::after { display: none !import
 .os-out > small { display: block; font-size: 11.5px; margin-top: 6px; }
 @media (max-width: 560px) { .os-tm-t { width: 100%; } }
 .os-tm .chip { padding: 5px 12px; }
+
+
+/* ---------- UI refresh (Dec 2026): compact header, tighter table, calmer theme ---------- */
+/* calmer background: the big blurred glows were reading as a muddy stain in dark mode */
+.glow { opacity: calc(.1 * var(--glow-op)); }
+/* compact hero: the title and index cards take less height on every tab */
+.hero { gap: 22px; margin-bottom: 18px; align-items: center; }
+h1 { font-size: clamp(24px, 2.4vw, 32px); }
+.lede { font-size: 13.5px; margin-top: 6px; }
+.quote { margin-top: 10px; padding: 8px 12px; }
+.quote blockquote { font-size: 13px; }
+.idx { min-height: 96px; padding: 12px 14px 10px; }
+.idx .nm { font-size: 11.5px; }
+/* compact stat tiles */
+.stats { gap: 10px; margin-bottom: 20px; }
+.stat { padding: 12px 14px; }
+.stat .ic { width: 22px; height: 22px; border-radius: 7px; }
+.stat .v { font-size: 24px; margin-top: 6px; }
+.stat.sentiment .v { font-size: 20px; }
+/* stock table fits a laptop screen: tighter cells, setups wrap three to a line */
+th { padding: 12px 10px; }
+td { padding: 10px 10px; }
+td.tagcell { min-width: 190px; max-width: 290px; }
+.tags { gap: 4px; }
+.tag { font-size: 11px; padding: 2px 7px; }
+/* picks: rows wrap each side's cards; on desktop they flow straight into the grid */
+.picks-row { display: contents; }
+/* payoff chart: lighter profit / loss fills */
+.os-pay .os-fill-dn { opacity: .5; } .os-pay .os-fill-up { opacity: .85; }
+@media (max-width: 720px) {
+  /* phones: header is just the title and a swipeable row of index cards */
+  .lede, .quote { display: none; }
+  .hero { gap: 12px; margin-bottom: 14px; }
+  .indices { display: grid; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 46%; overflow-x: auto;
+             scroll-snap-type: x mandatory; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .indices::-webkit-scrollbar { display: none; }
+  .idx { scroll-snap-align: start; min-height: 88px; }
+  /* "Scanned" repeats the "50 of 50 stocks" count below, so phones show four tiles in one row */
+  .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .stats > .stat:first-child { display: none; }
+  .stat.sentiment { grid-column: 1 / -1; }
+  .stat .k { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat { padding: 10px 12px; }
+  .stat .k { font-size: 11.5px; gap: 6px; }
+  .stat .ic { display: none; }
+  .stat .v { font-size: 20px; }
+  /* top picks: one swipeable row per side instead of eight stacked cards */
+  .picks-row { display: flex; grid-column: 1 / -1; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory;
+               padding-bottom: 6px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .picks-row::-webkit-scrollbar { display: none; }
+  .picks-row .pick { flex: 0 0 82%; scroll-snap-align: start; }
+  /* market outlook: shorter */
+  .ol { padding: 14px; }
+  .ol-view { font-size: 22px; }
+  .ol-why li { padding: 4px 0; }
+  .ol-note { display: none; }
+  /* setup filter chips: one swipeable line instead of five wrapped lines */
+  .chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chips > * { flex: none; }
+  #tmQuick { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  #tmQuick::-webkit-scrollbar { display: none; }
+  #tmQuick > * { flex: none; }
+  .stat .k { font-size: 11px; }
+}
