@@ -19,6 +19,7 @@ someone marking a chart by hand):
 """
 import numpy as np
 import pandas as pd
+from numpy.lib.stride_tricks import sliding_window_view
 
 from scanner import _r, _signal, atr
 
@@ -28,15 +29,17 @@ RECENT = 20        # a break/sweep in the last RECENT bars counts as "fresh"
 
 
 def swings(df, n=SWING):
-    """Lists of (index, price) for swing highs and lows."""
+    """Lists of (index, price) for swing highs and lows: a bar whose high is the highest of the
+    n bars on each side (and beats the n bars before it outright); lows the same way round."""
     h, l = df["High"].values, df["Low"].values
-    hi, lo = [], []
-    for i in range(n, len(df) - n):
-        if h[i] == h[i - n:i + n + 1].max() and (h[i] > h[i - n:i]).all():
-            hi.append((i, h[i]))
-        if l[i] == l[i - n:i + n + 1].min() and (l[i] < l[i - n:i]).all():
-            lo.append((i, l[i]))
-    return hi, lo
+    if n < 1 or len(h) < 2 * n + 1:
+        return [], []
+    hw, lw = sliding_window_view(h, 2 * n + 1), sliding_window_view(l, 2 * n + 1)  # row k = bars k..k+2n
+    hc, lc = h[n:len(h) - n], l[n:len(l) - n]
+    is_hi = (hc == hw.max(axis=1)) & (hc > hw[:, :n].max(axis=1))
+    is_lo = (lc == lw.min(axis=1)) & (lc < lw[:, :n].min(axis=1))
+    return ([(int(i) + n, h[i + n]) for i in np.flatnonzero(is_hi)],
+            [(int(i) + n, l[i + n]) for i in np.flatnonzero(is_lo)])
 
 
 def analyse(df, n=SWING):

@@ -3,6 +3,7 @@ import math
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import numpy as np
@@ -79,8 +80,13 @@ def supertrend(df, n=10, mult=3.0):
 # Data
 # --------------------------------------------------------------------------
 
-_yf_lock = threading.RLock()  # yfinance downloads are not thread-safe; run them one at a time
+_yf_lock = threading.RLock()  # yf.download (bulk) is not thread-safe; run it one at a time
 _scan_lock = threading.RLock()  # one scan computation at a time (charts don't wait for this)
+# yf.download fetches one stock after another (~0.12 s each, about 60 s for Nifty 500), so we fetch
+# each stock on its own in parallel instead. The semaphore caps requests to Yahoo across all callers.
+YF_WORKERS = max(1, int(os.environ.get("YF_WORKERS", "24")))
+_yf_slots = threading.BoundedSemaphore(YF_WORKERS)
+_DAILY = {"1d", "5d", "1wk", "1mo", "3mo"}
 
 
 def _download(tickers, period, interval, on_done=None):
@@ -92,8 +98,52 @@ def _download(tickers, period, interval, on_done=None):
                 return data
         except Exception as e:
             print(f"{feed.NAME} download failed, using Yahoo:", type(e).__name__, e)
-    with _yf_lock:
-        return _download_unlocked(tickers, period, interval)
+    return _download_parallel(tickers, period, interval, on_done)
+
+
+def _yf_one(t, period, interval):
+    """One stock from Yahoo, shaped exactly like a column group of yf.download."""
+    with _yf_slots:
+        df = yf.Ticker(t).history(period=period, interval=interval, auto_adjust=False, actions=False)
+    if df is None or df.empty or "Close" not in df:
+        return None
+    df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+    if df.empty:
+        return None
+    idx = df.index
+    if interval in _DAILY and idx.tz is not None:
+        idx = idx.tz_localize(None)  # yf.download gives daily bars as plain dates; match it
+    df.index = idx.tz_localize("UTC").tz_convert(IST) if idx.tz is None else idx.tz_convert(IST)
+    return df
+
+
+def _download_parallel(tickers, period, interval, on_done=None):
+    tickers = list(dict.fromkeys(tickers))
+    out = {}
+    if not tickers:
+        return out
+
+    def job(t):
+        try:
+            return t, _yf_one(t, period, interval)
+        except Exception:
+            return t, None
+        finally:
+            if on_done:
+                on_done()
+
+    with ThreadPoolExecutor(min(YF_WORKERS, len(tickers))) as ex:
+        for t, df in ex.map(job, tickers):
+            if df is not None:
+                out[t] = df
+    missing = [t for t in tickers if t not in out]
+    if missing:  # one more go for the ones that failed, the old (bulk) way
+        try:
+            with _yf_lock:
+                out.update(_download_unlocked(missing, period, interval))
+        except Exception as e:
+            print("Yahoo retry failed:", type(e).__name__, e)
+    return out
 
 
 def data_source():
@@ -455,7 +505,7 @@ SHARE_DATA = {"reversal": "swing", "swing": "reversal"}  # same daily candles: r
 # Scan progress for the "scanning…" pop-up: key -> {state, since, done, total, expected, phase}
 _progress = {}
 _last_elapsed = {}  # key -> seconds the last scan took, for the time-remaining estimate
-SEC_PER_STOCK = {"intraday": 0.18, "swing": 0.18, "smc": 0.16, "reversal": 0.18, "backtest": 1.0}
+SEC_PER_STOCK = {"intraday": 0.04, "swing": 0.04, "smc": 0.05, "reversal": 0.04, "backtest": 1.0}  # first-scan guess; real times replace it
 
 
 def _expected(mode, universe):

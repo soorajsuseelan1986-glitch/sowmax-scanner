@@ -57,6 +57,7 @@ The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml
 | `BACKTEST_COST_PCT` | optional | Round-trip costs taken off each backtest / time-machine trade, % (default `0.08`) |
 | `ANTHROPIC_API_KEY` | optional | Turns on the AI write-up in the Options Strategy tab (key from console.anthropic.com; billed per use) |
 | `STRATEGY_AI_MODEL` | optional | Claude model for that write-up (default `claude-opus-5-5`) |
+| `YF_WORKERS` | optional | How many stocks are fetched from Yahoo at the same time (default `24`). Lower it (e.g. `8`) if Yahoo starts refusing requests |
 
 Never put these values in the code: the GitHub repo is public. After changing them, click **Save, rebuild, and deploy**.
 
@@ -117,9 +118,15 @@ The app uses **Groww** when it's connected and falls back to **Yahoo Finance** i
 | Cost | ₹499/month + GST | Free |
 | Daily login | **Automatic** (TOTP) | None |
 | Option premiums | **Live** | Modelled (Black-Scholes) |
-| Nifty 50 scan | ~7 s | ~10 s |
-| Nifty 500 scan | ~1 min (estimate) | ~80 s |
+| Nifty 50 scan | ~7 s | ~3–5 s |
+| Nifty 500 scan | ~1 min (estimate) | ~10–15 s (was ~80 s) |
 | Notes | History from 2020 | Delayed; may block cloud servers |
+
+**Why Yahoo scans are fast:** Yahoo's bulk download fetches stocks one after another (about 0.12 s each, so a
+minute for Nifty 500). The app instead fetches up to `YF_WORKERS` stocks at the same time (default 24). The candles
+are exactly the same as before. Any stock that fails gets one more try with the old bulk download. Times above are
+from a Mac; Render's free plan has a slower CPU, so the analysis part takes longer there. The first scan after the
+server starts adds 2–3 s while it connects to Yahoo.
 
 ### Setting up Groww
 1. Subscribe to the **paid** Groww Trade API. The free trial has no live or historical data.
@@ -569,6 +576,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 |---|---|
 | The page still looks like the old version after an update | The browser kept the old styles. Hard-refresh: **Cmd + Shift + R** (Mac) or **Ctrl + Shift + R** (Windows). On a phone, close the tab and open the site again. |
 | Phone: only one Top pick, index card or filter chip shows per row | They're swipe rows: swipe sideways to see the rest (the edge of the next card peeks in). |
+| The mouse wheel scrolls the stock list instead of the page | On a laptop or desktop the table has its own window-high box. With the pointer over it, the wheel scrolls the list; at the end of the list it carries on to the page. Move the pointer off the table (or onto the cards above it) to scroll the page. |
 | Stop → Target or Qty is cut off in the stock table | On screens narrower than about 1440 px the table scrolls sideways inside its box. Use the scrollbar at the bottom of the box (always on screen), Shift + mouse wheel, or a two-finger sideways swipe on a trackpad. The Stock column stays in view. |
 | "Login isn't set up yet" | `APP_USERNAME` / `APP_PASSWORD` missing on Render |
 | Scans come back empty | Yahoo is blocking Render's servers. Connect Groww. |
@@ -589,12 +597,13 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | A paper trade closed well past its stop or target | Target and stop are checked only when the page refreshes. Keep the tab open with **Auto** on to check every 2 minutes. |
 | Options Strategy: two different ratios | **Max reward : max risk** = best vs worst case if held to expiry. **Planned target : stop** = what you make at the target vs lose at the stop. Both are correct. |
 | Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo. |
+| Scans got slower, or many stocks show as failed (Yahoo) | Yahoo may be limiting how many requests come in at once. Set `YF_WORKERS=8` on Render (Environment) and redeploy. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
 | Time machine: a later time today isn't in the list | During market hours today only lists times that have passed (up to the latest finished 5-min candle). It grows by itself with auto-refresh, or press Scan now. |
 | Time machine: an older day isn't in the list | Only the last 4 trading days are kept (the intraday data covers 5 days, and each replay needs the day before for previous-day high/low). |
-| Scans slow while a backtest runs | Fixed: the backtest now runs in the background and pauses for scans. If scans are still slow, read the footer ("scanned in …s"): on Render's free plan Nifty 500 takes minutes; Nifty 50 should take seconds. |
-| Time machine is slow the first time on Nifty 500 | It downloads the day's 5-min candles for all 500 stocks once (about a minute). After that, every time and day is instant. |
+| Scans slow while a backtest runs | Fixed: the backtest now runs in the background and pauses for scans. If scans are still slow, read the footer ("scanned in …s"): Nifty 50 should take a few seconds and Nifty 500 well under a minute (Yahoo stocks are now fetched in parallel). |
+| Time machine is slow the first time on Nifty 500 | It downloads the 5-min candles for all 500 stocks once (about 10–15 s). After that, every time and day is instant. |
 | Chart tab: the index cards stay as grey boxes | They load from `/api/header`; if the data feed is slow they fill in on the next try (open the Chart tab again). |
 | Chart tab: nothing opens after entering a symbol | Chrome blocked the new tab. Click the pop-up icon at the right of the address bar and allow pop-ups for the site (or it opens in the same tab). |
 | Chart tab: "No chart found for …" | The symbol isn't known: pick one from the suggestions (NSE symbol, e.g. `M&M`, `BAJAJ-AUTO`) or an index name (`NIFTY`, `BANKNIFTY`, `SENSEX`). |
