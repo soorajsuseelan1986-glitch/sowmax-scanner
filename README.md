@@ -75,9 +75,9 @@ When a scan (Intraday, Swing, SMC, or the time machine's first download) makes y
 pop-up says **"Scanning is in progress"** with what's being scanned, a progress bar, the **time remaining**, the time
 elapsed, the stock count, and **when the next auto-refresh happens** (or that auto-refresh is off). **Keep browsing**
 hides it; the scan carries on.
-- Time remaining comes from how long the last scan of the same tab and list took (the first time: about 0.18 s per
-  stock + 2 s). With Groww the stock counter moves live (e.g. 120 / 500) and the estimate follows it; Yahoo downloads
-  everything in one go, so the bar follows the time estimate.
+- Time remaining comes from how long the last scan of the same tab and list took (the first time: about 0.04 s per
+  stock + 2 s, so ~22 s for Nifty 500). The stock counter moves live (e.g. 120 / 500) with both Groww and Yahoo, and
+  the estimate follows it.
 - If another scan is already running (one at a time), it says **"Waiting for another scan to finish"** and names it.
   The backtest isn't in that queue: it runs in the background with its own progress in the backtest card.
 - Progress as data: `/api/progress?mode=intraday&universe=nifty500`.
@@ -596,7 +596,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Paper trades are missing | They're saved in the browser you used (phone and laptop keep separate lists). Clearing site data or private / incognito windows also remove them. |
 | A paper trade closed well past its stop or target | Target and stop are checked only when the page refreshes. Keep the tab open with **Auto** on to check every 2 minutes. |
 | Options Strategy: two different ratios | **Max reward : max risk** = best vs worst case if held to expiry. **Planned target : stop** = what you make at the target vs lose at the stop. Both are correct. |
-| Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo. |
+| Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo (only works when the update changed the CSS; `app.js` and the pages need a login). For other updates, check that the newest commit shows **Deployed** in Render's Events tab or on GitHub (repo page → Deployments). |
 | Scans got slower, or many stocks show as failed (Yahoo) | Yahoo may be limiting how many requests come in at once. Set `YF_WORKERS=8` on Render (Environment) and redeploy. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
