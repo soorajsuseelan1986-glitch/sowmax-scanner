@@ -402,9 +402,43 @@ Stop = just beyond the nearest order block (or last swing), within 0.5–3 ATR. 
 equal highs/lows (EQH/EQL) and the 50% equilibrium line. It's on by default in the SMC tab and off in the others.
 Cache: 2 minutes (10 minutes for Nifty 500). A Nifty 500 SMC scan downloads 60 days of 15-min candles per stock.
 
-## Chart tab (any index or stock)
-This tab has its own controls, so the top-right **Scan now** and **Auto** are hidden here; the index cards still load.
-1. Open the **Chart** tab. It asks **"Which chart?"**: type `NIFTY`, `BANKNIFTY`, `SENSEX`, `NIFTYIT`, `INDIAVIX` or any
+## Index Intraday (NIFTY option scanner)
+The tab after SMC. It scans the **nearest-expiry option strikes** of NIFTY 50 (or BANK NIFTY / SENSEX): ATM ± 4
+strikes, **CE and PE**, 18 contracts, on 5-min candles, and says which ones are a **Strong buy** for an intraday
+option buyer. **Refresh** rescans (results are reused for 45 s); **Auto 60s** keeps it fresh.
+
+Each contract gets 8 checks, scored out of 100 (a check that can't be judged leaves the total):
+
+| Check | Points | Passes when |
+|---|---|---|
+| Index trend | 25 | The index's Magic score passes +40 for a CE / −40 for a PE (10 points if it only leans that way) |
+| Premium Supertrend | 15 | The option premium's own Supertrend (10, 3) is green |
+| Above VWAP | 15 | Premium above its VWAP (live data only) |
+| EMA 9 > 21 | 10 | On the premium chart |
+| Momentum | 10 | Premium MACD histogram above 0 and rising |
+| Opening-range break | 10 | Premium above its 9:15–9:30 high |
+| Volume surge | 10 | Last 15 min volume ≥ 1.5× the day's average (live data only) |
+| Delta sweet spot | 5 | Delta 0.35–0.65 (ATM / slightly ITM) |
+
+**Strong buy** = score 75+, the index trend agreeing fully, the premium's Supertrend green, time between **9:30 and
+14:30**, the premium not more than 3 ATR above its Supertrend (not chasing) and not thin volume (under 20% of the
+median strike). **Buy** = 60+ with the index leaning the same way; **Watch** = 40+; else **Avoid**.
+A Strong-buy candidate that misses a timing/volume/stretch rule shows as Buy, with the reason.
+
+The top card shows the best Strong buy with **Buy near / Stop-loss / Target 1 / Target 2**: the stop is the
+premium's Supertrend kept 12–30% below entry, T1 = 1.5R, T2 = 2.5R, and risk / reward per lot. Tap any row for its
+checklist. Filters: All / Calls / Puts / Buys only.
+
+**Data:** with Groww connected (the deployed site), premiums and 5-min candles are **live** (one option-chain call per
+side plus one candle call per strike). Without Groww, premiums are **modelled** with Black-Scholes from the index
+(India VIX as volatility): the VWAP and volume checks are skipped and the premium only echoes the index.
+These rules are **not backtested** on real option prices (Groww doesn't keep expired weekly contracts): check
+the premium in your broker before you trade. Link straight to it: `/?mode=idxopt&index=BANKNIFTY`.
+
+## Chart viewer (any index or stock)
+The **Chart** tab became **Index Intraday**; the chart viewer still works at **`/?mode=chart`** and from every
+"open in a new tab" chart link. It has its own controls, so **Scan now** and **Auto** are hidden there.
+1. Open `/?mode=chart`. It asks **"Which chart?"**: type `NIFTY`, `BANKNIFTY`, `SENSEX`, `NIFTYIT`, `INDIAVIX` or any
    Nifty 500 stock (suggestions appear as you type; `BANK NIFTY`, `NIFTY 50` and `VIX` also work). Quick buttons show
    the three indices and your last 6 charts.
 2. The chart opens in a **new browser tab**, filling it: **clean candles only, no indicators**. Timeframes 1m to 1W,
@@ -539,7 +573,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 ## Links
 - Swing mode, one stock: `/?mode=swing&stock=RELIANCE`
 - Data-feed status: `/api/feed` (`"source":"groww"` and `"connected":true` = live)
-- Index cards and market status only: `/api/header` (used by the Chart tab)
+- Index cards and market status only: `/api/header` (used by the chart viewer)
 - Chart diagnostics: `/api/debug/chart/TITAN?tf=5m`. Shows candle count, order, duplicates, empty values and raw
   Groww sample rows (no keys). Use it when a chart looks wrong.
 - Intraday time machine: `/?mode=intraday&at=09:20&date=2026-12-10` (leave out `date` for the latest day)
@@ -551,7 +585,8 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 - Swing reversal setups: `/?mode=reversal` (data: `/api/scan/reversal?universe=nifty50`)
 - Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
-- Symbols the Chart tab knows: `/api/symbols`
+- Symbols the chart viewer knows: `/api/symbols`
+- Index Intraday (option scanner): `/?mode=idxopt&index=NIFTY` (data: `/api/idxopt?key=NIFTY`, add `&force=1` to skip the 45 s cache)
 - Magic Indicator: `/?mode=magic&index=NIFTY`
 - Options Strategy: `/?mode=options` (data: `/api/strategy`; paper-trade prices: POST `/api/strategy/value`)
 - Options Strategy time machine: `/?mode=options&date=2026-12-10&at=09:30` (data: `/api/strategy?date=2026-12-10&time=09:30`)
@@ -561,18 +596,19 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 | File | What it does |
 |---|---|
 | `app.py` | Flask server: routes, login and lockout, data-feed status, chart / SMC / symbol APIs, warm-up |
-| `scanner.py` | Indicators, scan runner and caches, chart data, `smc_report()` for the Chart tab, `_download()` (all candle fetching) |
+| `scanner.py` | Indicators, scan runner and caches, chart data, `smc_report()` for the chart viewer, `_download()` (all candle fetching) |
 | `outlook.py` | Market outlook (likely up / sideways / down) for the Intraday tab and the time machine |
 | `replay.py` | Intraday time machine: the scan at a chosen time, and each plan's outcome afterwards |
 | `backtest.py` | Intraday backtest over the last month: trades in R after costs, tables by stop width, signal, time, side, tag |
 | `reversal.py` | Swing reversal scan (buy setups only): stretched stocks showing signs of turning up, with a buy-above trigger |
 | `fundamentals.py` | Fundamental score 0–100 (profit, ROE, debt, growth, cash flow, P/E) from Yahoo; `python fundamentals.py` rebuilds `data/fundamentals.json` |
-| `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the Chart tab's SMC output |
+| `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the chart viewer's SMC output |
+| `optscan.py` | Index Intraday: grades the nearest-expiry CE/PE strikes around ATM for an intraday option buy |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |
 | `strategy.py` | Options Strategy: market view, strategy choice, strikes, payoff, risk-reward, chance of profit; time machine (plan at a past time + what happened after); paper-trade pricing and expiry settlement; optional Claude write-up |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
-| `universe.py` | Loads the stock lists and company names from `data/`; index tickers; Chart tab index names (`CHART_INDICES`) |
+| `universe.py` | Loads the stock lists and company names from `data/`; index tickers; chart viewer index names (`CHART_INDICES`) |
 | `data/*.csv` | NSE's official Nifty 50 / Next 50 / 500 member files |
 | `data/fundamentals.json` | Fundamentals snapshot for the Nifty 500 (from Yahoo) |
 | `market_calendar.py` | NSE trading holidays |
@@ -682,9 +718,9 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Time machine: an older day isn't in the list | Only the last 4 trading days are kept (the intraday data covers 5 days, and each replay needs the day before for previous-day high/low). |
 | Scans slow while a backtest runs | Fixed: the backtest now runs in the background and pauses for scans. If scans are still slow, read the footer ("scanned in …s"): Nifty 50 should take a few seconds and Nifty 500 well under a minute (Yahoo stocks are now fetched in parallel). |
 | Time machine is slow the first time on Nifty 500 | It downloads the 5-min candles for all 500 stocks once (about 10–15 s). After that, every time and day is instant. |
-| Chart tab: the index cards stay as grey boxes | They load from `/api/header`; if the data feed is slow they fill in on the next try (open the Chart tab again). |
-| Chart tab: nothing opens after entering a symbol | Chrome blocked the new tab. Click the pop-up icon at the right of the address bar and allow pop-ups for the site (or it opens in the same tab). |
-| Chart tab: "No chart found for …" | The symbol isn't known: pick one from the suggestions (NSE symbol, e.g. `M&M`, `BAJAJ-AUTO`) or an index name (`NIFTY`, `BANKNIFTY`, `SENSEX`). |
+| chart viewer: the index cards stay as grey boxes | They load from `/api/header`; if the data feed is slow they fill in on the next try (open the chart viewer again). |
+| chart viewer: nothing opens after entering a symbol | Chrome blocked the new tab. Click the pop-up icon at the right of the address bar and allow pop-ups for the site (or it opens in the same tab). |
+| chart viewer: "No chart found for …" | The symbol isn't known: pick one from the suggestions (NSE symbol, e.g. `M&M`, `BAJAJ-AUTO`) or an index name (`NIFTY`, `BANKNIFTY`, `SENSEX`). |
 | Run SMC: "Not enough candles on this timeframe" | The engine needs at least 120 candles. Switch to a shorter timeframe (e.g. 15m or 1D). |
 | Chart is empty, or shows a red "Chart error" | Hard-refresh (Cmd + Shift + R). If it persists, open `/api/debug/chart/<SYMBOL>?tf=5m`: `bad_values` should be 0 and `sorted` true. |
 | A stock is listed under "left out, data not updating" | Its latest candle is older than the other stocks', so it was left out rather than shown with old prices. Usually a renamed or suspended symbol: replace the files in `data/` with NSE's latest. |

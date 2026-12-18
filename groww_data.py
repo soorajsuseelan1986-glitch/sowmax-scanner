@@ -372,5 +372,5 @@ def option_chain(key, kind, strikes, now):
     return {"expiry": exp, "lot": lot, "rows": rows}
 
 
-def option_candles(handle):
-    return candles(handle, "5minute", 10, segment="FNO")
+def option_candles(handle, days=10):
+    return candles(handle, "5minute", days, segment="FNO")

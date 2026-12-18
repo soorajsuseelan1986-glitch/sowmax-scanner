@@ -202,6 +202,7 @@ async function load(force = false, quiet = false, retry = 0) {
   if (state.mode === "magic") return loadMagic();
   if (state.mode === "options") return loadStrategy(force);
   if (state.mode === "chart") return loadChartTab(force);
+  if (state.mode === "idxopt") return loadIdxOpt(force);
   clearTimeout(staleTimer);
   if (!quiet) stalePolls = 0;
   const btn = $("#refresh");
@@ -274,8 +275,8 @@ function safe(name, fn) {
 // "Market closed" note for the live tabs: what the page is showing when nothing is trading.
 function renderClosedNote() {
   const m = state.market, box = $("#closedNote");
-  const d = state.data;
-  const live = ["intraday", "smc", "magic", "options"].includes(state.mode) && !(state.mode === "intraday" && state.replay)
+  const d = state.mode === "idxopt" ? io.data : state.data;
+  const live = ["intraday", "smc", "magic", "options", "idxopt"].includes(state.mode) && !(state.mode === "intraday" && state.replay)
     && !(state.mode === "options" && os_.tm);
   if (!m || m.status === "open" || !live) { box.hidden = true; return; }
   const day = d && d.as_of_day ? DAY_FMT(d.as_of_day) : "the last trading day";
@@ -1518,6 +1519,97 @@ function loadChartTab(force) {
   return ctDraw(!!force, true);
 }
 
+
+// ---------- Index Intraday: index option strikes graded for an intraday buy ----------
+const io = { key: (() => { try { return localStorage.getItem("ioKey") || "NIFTY"; } catch { return "NIFTY"; } })(),
+             filter: "all", data: null, open: null, busy: false };
+const IO_VD = { "STRONG BUY": ["s", "Strong buy"], BUY: ["b", "Buy"], WATCH: ["w", "Watch"], AVOID: ["a", "Avoid"] };
+const ioVd = (v) => `<span class="vd ${IO_VD[v][0]}">${IO_VD[v][1]}</span>`;
+const ioSym = (d, r) => `<span class="ixn">${d.key} </span>${r.strike}<span class="k ${r.kind}">${r.kind}</span>`;
+
+async function loadIdxOpt(force = false) {
+  const btn = $("#refresh"), key = io.key;
+  $$("#ioPick button").forEach((b) => b.classList.toggle("on", b.dataset.k === key));
+  $$("#ioSide button").forEach((b) => b.classList.toggle("on", b.dataset.f === io.filter));
+  if (io.busy && !force) return;
+  io.busy = true;
+  btn.disabled = true; btn.querySelector("span").textContent = "Scanning…";
+  if (!io.data || io.data.key !== key) {
+    $("#ioSum").innerHTML = ""; $("#ioBest").innerHTML = "";
+    $("#ioList").innerHTML = `<div class="loading"><div class="spinner"></div><span>Scanning ${key} option strikes…</span></div>`;
+  }
+  try {
+    const r = await fetch(`/api/idxopt?key=${key}${force ? "&force=1" : ""}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    if (io.key !== key || state.mode !== "idxopt") return;
+    io.data = d;
+    renderHeader({ indices: d.bar || [], market: d.market });
+    renderIdxOpt();
+    renderClosedNote();
+    $("#foot").textContent = `Index Intraday · ${d.name} options · updated ${new Date().toLocaleTimeString("en-IN")}`;
+  } catch (e) {
+    if (io.key === key) $("#ioList").innerHTML = `<div class="io-none" style="margin:14px">Could not scan ${key} options: ${e.message}</div>`;
+  } finally {
+    io.busy = false;
+    btn.disabled = false; btn.querySelector("span").textContent = state.mode === "idxopt" ? "Refresh" : "Scan now";
+  }
+}
+
+function renderIdxOpt() {
+  const d = io.data; if (!d) return;
+  const exp = DAY_FMT(d.expiry);
+  const live = d.source === "live";
+  $("#ioSum").innerHTML = [
+    [d.name, fmt(d.spot), `<span class="${cls(d.chg)}">${d.pts > 0 ? "+" : ""}${fmt(d.pts)} (${pct(d.chg)})</span>`],
+    ["Index trend", `<span class="${d.score >= d.threshold ? "up" : d.score <= -d.threshold ? "down" : ""}">${d.score > 0 ? "+" : ""}${d.score}</span>`,
+     `<span class="muted">${d.bias === "CALL" ? "Bullish: calls" : d.bias === "PUT" ? "Bearish: puts" : `Sideways (needs ±${d.threshold})`}</span>`],
+    ["Expiry", exp, `<span class="muted">${d.days_to_expiry === 0 ? "today" : `${d.days_to_expiry}d left`} · ATM ${d.atm}</span>`],
+    ["Lot size", d.lot, `<span class="muted">India VIX ${fmt(d.vix)}</span>`],
+    ["Strong buys", d.strong, `<span class="muted">of ${d.rows.length} strikes</span>`],
+    ["Data", live ? "Live" : "Modelled", `<span class="muted">${live ? FEED_TXT[d.feed] || "broker" : "Black-Scholes"} · as at ${d.as_of}</span>`],
+  ].map(([k, v, s]) => `<div class="k"><small>${k}</small><b>${v}</b>${s}</div>`).join("");
+
+  const best = d.rows.find((r) => r.verdict === "STRONG BUY");
+  if (best) {
+    const p = best.plan;
+    $("#ioBest").innerHTML = `<div class="io-pick ${best.kind}">
+      <div class="hd">${ioVd(best.verdict)}<div class="sym">${d.key} ${best.strike} ${best.kind}</div>
+        <div class="meta"><span>Score ${best.score}/100</span><span>${best.moneyness}</span><span>Δ ${best.delta.toFixed(2)}</span><span>Exp ${exp}</span><span>Lot ${d.lot}</span></div></div>
+      <div class="io-lv"><div><small>Buy near</small><b>₹${fmt(p.entry)}</b></div><div class="sl"><small>Stop-loss (${p.sl_pct}%)</small><b>₹${fmt(p.sl)}</b></div>
+        <div class="tg"><small>Target 1</small><b>₹${fmt(p.t1)}</b></div><div class="tg"><small>Target 2</small><b>₹${fmt(p.t2)}</b></div></div>
+      <div class="ft">Risk ₹${fmt(p.risk_lot, 0)} per lot for ₹${fmt(p.reward_lot, 0)} at Target 1. Book half at T1, then trail the rest with the premium's Supertrend (₹${fmt(p.trail)}).</div>
+    </div>`;
+  } else {
+    const near = d.rows.find((r) => r.verdict === "BUY");
+    const t = d.as_of >= d.window.last ? `The scanner stops calling new option buys after ${d.window.last}: too little time left for the premium to work.`
+      : d.as_of < d.window.first ? `Strong buys start after ${d.window.first}, once the opening range has formed.`
+      : d.bias === "WAIT" ? `The ${d.name} trend score is ${d.score > 0 ? "+" : ""}${d.score}. It needs to pass ±${d.threshold} before any call or put becomes a Strong buy.`
+      : "No strike passes every check right now.";
+    $("#ioBest").innerHTML = `<div class="io-none"><b>No Strong buy right now.</b> ${t}${near ? ` Closest: <b>${d.key} ${near.strike} ${near.kind}</b> (score ${near.score}${near.why.length ? `, ${near.why.join(", ")}` : ""}).` : ""}</div>`;
+  }
+
+  const rows = d.rows.filter((r) => io.filter === "all" || (io.filter === "buy" ? ["STRONG BUY", "BUY"].includes(r.verdict) : r.kind === io.filter));
+  const dots = (r) => `<span class="io-dots">${r.checks.map((c) => `<i class="${c.ok === null ? "na" : c.ok ? "y" : ""}" title="${c.name}: ${c.text}"></i>`).join("")}</span>`;
+  const sc = (r) => { const c = r.score >= 75 ? "var(--up)" : r.score >= 60 ? "var(--brand-2)" : r.score >= 40 ? "#e6a023" : "var(--down)";
+    return `<span class="io-sc"><i style="--w:${r.score}%;--c:${c}"></i>${r.score}</span>`; };
+  const detail = (r) => `<tr class="dt"><td colspan="8">
+      ${r.why.length ? `<p class="io-why">Not a Strong buy: ${r.why.join("; ")}.</p>` : ""}
+      <ul class="io-chk">${r.checks.map((c) => `<li><span class="${c.ok === null ? "na" : c.ok ? "y" : "no"}">${c.ok === null ? "–" : c.ok ? "✓" : "✗"}</span><b>${c.name} <span class="muted">${c.got}/${c.pts}</span></b><span>${c.text}</span></li>`).join("")}</ul>
+      <div class="io-plan">${r.symbol} · buy near ₹${fmt(r.plan.entry)} · SL ₹${fmt(r.plan.sl)} (${r.plan.sl_pct}%) · T1 ₹${fmt(r.plan.t1)} · T2 ₹${fmt(r.plan.t2)} · risk ₹${fmt(r.plan.risk_lot, 0)}/lot${r.volume != null ? ` · volume today ${fmtVol(r.volume)}` : ""}${r.thin ? " · thin" : ""}</div>
+    </td></tr>`;
+  $("#ioList").innerHTML = rows.length ? `<table><thead><tr><th>Strike</th><th class="n">Premium</th><th class="n hp">Chg</th><th>Score</th><th class="hp">Checks</th><th>Verdict</th><th class="hp">Stop → Target</th><th class="n hp">Risk / lot</th></tr></thead><tbody>` +
+    rows.map((r) => `<tr class="r ${r.verdict === "STRONG BUY" ? "top" : ""}" data-s="${r.symbol}">
+      <td><span class="st">${ioSym(d, r)}</span><span class="mn">${r.moneyness}</span></td>
+      <td class="n">₹${fmt(r.ltp)}</td><td class="n hp ${cls(r.chg)}">${pct(r.chg)}</td><td>${sc(r)}</td><td class="hp">${dots(r)}</td><td>${ioVd(r.verdict)}</td>
+      <td class="hp"><span class="down">₹${fmt(r.plan.sl)}</span> → <span class="up">₹${fmt(r.plan.t1)}</span></td><td class="n hp">₹${fmt(r.plan.risk_lot, 0)}</td></tr>${io.open === r.symbol ? detail(r) : ""}`).join("") + "</tbody></table>"
+    : `<div class="io-none" style="margin:14px">No strikes match this filter.</div>`;
+
+  $("#ioNote").innerHTML = `${live ? `Live premiums and 5-min candles from ${FEED_TXT[d.feed] || "your broker"}.` : "<b>Modelled premiums</b> (Black-Scholes from the index, India VIX as volatility): the VWAP and volume checks need live data, and the premium only echoes the index."}
+    Strong buy = score 75+, index trend agreeing (±${d.threshold}), the premium's Supertrend green, between ${d.window.first} and ${d.window.last}, not stretched above its Supertrend and enough volume.
+    Tap a row for its checks. These rules aren't backtested on real option prices: check the premium in your broker before you trade.`;
+}
+
 // ---------- misc ----------
 function setAuto() {
   clearInterval(state.timer);
@@ -1960,11 +2052,12 @@ function setMode(mode) {
   // Chart tab has its own controls: hide Scan now / Auto there; Magic's button just refreshes
   $("#refresh").hidden = mode === "chart";
   $(".actions .toggle").hidden = mode === "chart";
-  $("#refresh span").textContent = ["magic", "options"].includes(mode) ? "Refresh" : "Scan now";
+  $("#refresh span").textContent = ["magic", "options", "idxopt"].includes(mode) ? "Refresh" : "Scan now";
   renderClosedNote();
   $$("#swingSub [data-m]").forEach((x) => x.classList.toggle("on", x.dataset.m === mode));
-  const isMagic = mode === "magic", isChart = mode === "chart", isOpt = mode === "options";
-  const noScan = isMagic || isChart || isOpt;
+  const isMagic = mode === "magic", isChart = mode === "chart", isOpt = mode === "options", isIo = mode === "idxopt";
+  const noScan = isMagic || isChart || isOpt || isIo;
+  $("#idxOpt").hidden = !isIo;
   $("#magic").hidden = !isMagic;
   $("#optStrat").hidden = !isOpt;
   $("#chartTab").hidden = !isChart;
@@ -1989,6 +2082,26 @@ function bind() {
     setAuto();
     load();
   }));
+  $("#ioPick").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-k]");
+    if (!b || b.dataset.k === io.key) return;
+    io.key = b.dataset.k; io.open = null;
+    try { localStorage.setItem("ioKey", io.key); } catch {}
+    loadIdxOpt();
+  });
+  $("#ioSide").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-f]");
+    if (!b) return;
+    io.filter = b.dataset.f;
+    $$("#ioSide button").forEach((x) => x.classList.toggle("on", x === b));
+    renderIdxOpt();
+  });
+  $("#ioList").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr.r");
+    if (!tr) return;
+    io.open = io.open === tr.dataset.s ? null : tr.dataset.s;
+    renderIdxOpt();
+  });
   $("#swingSub").addEventListener("click", (e) => {
     const b = e.target.closest("[data-m]");
     if (!b || b.dataset.m === state.mode) return;
@@ -2080,7 +2193,8 @@ async function init() {
   try { t = localStorage.getItem("theme"); } catch {}
   document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const p = new URLSearchParams(location.search);
-  setMode(["swing", "reversal", "magic", "smc", "chart", "options"].includes(p.get("mode")) ? p.get("mode") : "intraday");
+  setMode(["swing", "reversal", "magic", "smc", "chart", "options", "idxopt"].includes(p.get("mode")) ? p.get("mode") : "intraday");
+  if (state.mode === "idxopt" && p.get("index")) io.key = p.get("index").toUpperCase();
   if (state.mode === "chart") ctInit(p);
   if (state.mode === "options" && p.get("at") && p.get("date")) os_.tm = { date: p.get("date"), time: p.get("at") };
   if (state.mode === "intraday" && p.get("at")) state.replay = { date: p.get("date") || "", time: p.get("at") };

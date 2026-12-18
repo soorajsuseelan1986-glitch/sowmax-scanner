@@ -78,9 +78,9 @@
           <svg viewBox="0 0 24 24" width="18" height="18"><path d="M3 6h7v5H3zM14 13h7v5h-7z" fill="currentColor" opacity=".45"/><path d="M3 18l5-6 4 3 5-8 4 3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span><b>SMC</b><small>15-min · OB · FVG · BOS</small></span>
         </button>
-        <button class="mode" data-mode="chart" role="tab">
+        <button class="mode" data-mode="idxopt" role="tab">
           <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 4v16M6 8H4v7h4V8H6zM14 3v18M12 7h4v6h-4zM20 6v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span><b>Chart</b><small>Any index or stock</small></span>
+          <span><b>Index Intraday</b><small>NIFTY options · Strong buy</small></span>
         </button>
         <button class="mode" data-mode="magic" role="tab">
           <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8zM19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9zM5 15l.7 1.6L7.3 17.3l-1.6.7L5 19.6l-.7-1.6L2.7 17.3l1.6-.7z" fill="currentColor"/></svg>
@@ -255,6 +255,25 @@
           <span><b>CHoCH</b> change of character</span><span><b>EQH / EQL</b> equal highs / lows</span><span><b>EQ</b> 50% of range</span>
         </div>
       </div>
+    </section>
+
+    <section class="io" id="idxOpt" hidden>
+      <div class="sec-head">
+        <h2>Index Intraday</h2>
+        <span class="muted">Scans the nearest-expiry CE and PE strikes around ATM on 5-min candles and grades each one for an intraday option buy.</span>
+      </div>
+      <div class="io-bar">
+        <div class="seg" id="ioPick">
+          <button data-k="NIFTY">NIFTY 50</button><button data-k="BANKNIFTY">BANK NIFTY</button><button data-k="SENSEX">SENSEX</button>
+        </div>
+        <div class="seg" id="ioSide">
+          <button data-f="all">All</button><button data-f="CE">Calls</button><button data-f="PE">Puts</button><button data-f="buy">Buys only</button>
+        </div>
+      </div>
+      <div class="io-sum" id="ioSum"></div>
+      <div class="io-best" id="ioBest"></div>
+      <div class="io-list" id="ioList"><div class="loading"><div class="spinner"></div><span>Scanning option strikes…</span></div></div>
+      <p class="io-note muted" id="ioNote"></p>
     </section>
 
     <section class="magic" id="magic" hidden>

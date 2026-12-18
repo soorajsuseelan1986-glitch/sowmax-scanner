@@ -288,6 +288,24 @@ def magic_detail(key):
     return jsonify(data)
 
 
+@app.get("/api/idxopt")
+def idxopt_scan():
+    """Index Intraday: nearest-expiry CE/PE strikes around ATM, graded for an intraday option buy."""
+    import optscan
+    from scanner import get_indices
+    key = request.args.get("key", "NIFTY").upper()
+    if key not in magic.INDICES:
+        abort(404)
+    try:
+        data = optscan.scan(key, force=request.args.get("force") == "1")
+    except Exception as e:
+        print("idxopt failed:", type(e).__name__, e)
+        data = None
+    if not data:
+        return jsonify({"error": f"{key} data isn't available right now. Try again in a minute."}), 503
+    return jsonify({**data, "bar": get_indices(), "market": optscan.market()})
+
+
 @app.get("/api/strategy")
 def strategy_view():
     """NIFTY option strategy picked from the market view, with strikes, risk-reward and payoff."""
