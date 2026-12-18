@@ -74,7 +74,7 @@ MIN_GAP = 0.12  # seconds between calls: stay well under Groww's per-second limi
 # Calls take ~2 s from the server (most of it waiting on the network), so more of them run at once; the
 # per-second limit above is unchanged. One shared connection pool: each call no longer sets up a new secure
 # connection to Groww (several round trips from a US server to India).
-WORKERS = max(1, int(os.environ.get("GROWW_WORKERS", "16")))
+WORKERS = max(1, int(os.environ.get("GROWW_WORKERS", "12")))  # 16 made Groww refuse ~12% of calls
 _http = requests.Session()
 _http.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=WORKERS + 8))
 
@@ -167,16 +167,16 @@ def status():
         return {"configured": True, "connected": False, "error": _state["error"]}
 
 
-def _get(path, params=None, retry=True):
+def _get(path, params=None, retry=True, busy=0):
     tok = _token()
     _slot()  # stay well under Groww's per-second limits; requests someone waits for go first
     r = _http.get(API + path, params=params, headers=_headers(tok), timeout=20)
     if r.status_code in (401, 403) and retry:
         _token(force=True)
-        return _get(path, params, retry=False)
-    if r.status_code == 429 and retry:
-        time.sleep(1.0)
-        return _get(path, params, retry=False)
+        return _get(path, params, retry=False, busy=busy)
+    if r.status_code in (429, 503) and busy < 3:  # Groww busy: back off 1, 2, 3 s
+        time.sleep(1.0 + busy)
+        return _get(path, params, retry, busy + 1)
     try:
         j = r.json()
     except ValueError:
@@ -289,18 +289,32 @@ def download(tickers, period, interval, on_done=None):
             print(f"[{NAME}] {t}: {e}")
             return t, None
 
-    out = {}
+    out, failed = {}, []
+
+    def keep(t, df):
+        if interval == "1wk":
+            df = df.resample("W-MON", label="left", closed="left").agg(
+                {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+        out[t] = df
+
     # parallel: the per-second rate limit is enforced in the request helper, so this just hides network latency
     with ThreadPoolExecutor(max_workers=min(WORKERS, max(1, len(tickers)))) as ex:
         for t, df in ex.map(one, tickers):
+            if df is None or df.empty:
+                failed.append(t)
+                continue
             if on_done:
                 on_done()
-            if df is None or df.empty:
-                continue
-            if interval == "1wk":
-                df = df.resample("W-MON", label="left", closed="left").agg(
-                    {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
-            out[t] = df
+            keep(t, df)
+    if failed:  # a second, gentler pass for the ones Groww refused or timed out
+        time.sleep(1.0)
+        with ThreadPoolExecutor(max_workers=min(4, len(failed))) as ex:
+            for t, df in ex.map(one, failed):
+                if on_done:
+                    on_done()
+                if df is not None and not df.empty:
+                    keep(t, df)
+        print(f"[{NAME}] retried {len(failed)}: {len([t for t in failed if t in out])} came back")
     return out
 
 
