@@ -339,12 +339,21 @@ def strategy_value():
 
 
 def _warm_up():
-    """Fill the caches right after the server starts, so the first page load doesn't wait for it."""
-    for fn, args in ((run_scan, ("intraday", "nifty50")), (magic.summary, ()), (run_scan, ("swing", "nifty50"))):
-        try:
-            fn(*args)
-        except Exception as e:
-            print("warm-up step failed:", e)
+    """Fill the caches right after the server starts, so the first page load doesn't wait for it.
+    Runs as background work: anything someone opens meanwhile gets the data feed first. Each scan's
+    candles are fetched before the scan starts, so the warm-up never holds the one-scan-at-a-time lock
+    while downloading. Nifty 100 only needs the 50 stocks Nifty 50 didn't fetch."""
+    steps = (("intraday", "nifty50"), ("intraday", "nifty100"), "magic", ("swing", "nifty50"))
+    with feeds.background():
+        for step in steps:
+            try:
+                if step == "magic":
+                    magic.summary()
+                    continue
+                scanner.prefetch(*step)
+                run_scan(*step)
+            except Exception as e:
+                print("warm-up step failed:", step, e)
 
 
 if os.environ.get("WARM_UP", "1") == "1":

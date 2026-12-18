@@ -202,10 +202,12 @@ def _trades(cands, min_stop, cost):
 
 
 def _job(universe):
+    import feeds
     key = ("backtest", universe)
     t0 = time.time()
     try:
-        cands, days = candidates(universe)
+        with feeds.background():  # scans and charts someone opens get the data feed first
+            cands, days = candidates(universe)
         with _lock:
             _cands[universe] = (time.time(), cands, days)
         scanner._last_elapsed[key] = round(time.time() - t0, 1)  # for the time estimate next time

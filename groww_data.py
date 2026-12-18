@@ -68,6 +68,33 @@ _state = {"token": None, "since": 0.0, "failed_at": 0.0, "error": None}
 _auth_lock = threading.Lock()
 _call_lock = threading.Lock()
 _last_call = [0.0]
+_slot_cv = threading.Condition()
+_waiting_fg = [0]  # requests someone is waiting for (not background) that want a slot
+MIN_GAP = 0.12  # seconds between calls: stay well under Groww's per-second limits
+
+
+def _slot():
+    """Wait for a turn to call Groww. Background work waits while any foreground request wants a turn."""
+    import feeds
+    bg = feeds.is_background()
+    with _slot_cv:
+        if not bg:
+            _waiting_fg[0] += 1
+        try:
+            while True:
+                if bg and _waiting_fg[0] > 0:
+                    _slot_cv.wait(0.05)
+                    continue
+                wait = MIN_GAP - (time.time() - _last_call[0])
+                if wait > 0:
+                    _slot_cv.wait(wait)
+                    continue
+                _last_call[0] = time.time()
+                return
+        finally:
+            if not bg:
+                _waiting_fg[0] -= 1
+            _slot_cv.notify_all()
 
 
 def configured():
@@ -136,11 +163,7 @@ def status():
 
 def _get(path, params=None, retry=True):
     tok = _token()
-    with _call_lock:  # stay well under Groww's per-second limits
-        wait = 0.12 - (time.time() - _last_call[0])
-        if wait > 0:
-            time.sleep(wait)
-        _last_call[0] = time.time()
+    _slot()  # stay well under Groww's per-second limits; requests someone waits for go first
     r = requests.get(API + path, params=params, headers=_headers(tok), timeout=20)
     if r.status_code in (401, 403) and retry:
         _token(force=True)
@@ -247,9 +270,13 @@ def download(tickers, period, interval, on_done=None):
         sym = _symbol(t)
         return candles(sym, gint, days) if sym else None
 
+    import feeds
+    bg = feeds.is_background()  # pool threads work at the caller's priority
+
     def one(t):
         try:
-            return t, fetch(t)
+            with feeds.background(bg):
+                return t, fetch(t)
         except NotConnected:
             raise
         except Exception as e:  # one bad symbol shouldn't kill the scan

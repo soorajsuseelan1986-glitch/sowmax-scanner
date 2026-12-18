@@ -89,7 +89,69 @@ _yf_slots = threading.BoundedSemaphore(YF_WORKERS)
 _DAILY = {"1d", "5d", "1wk", "1mo", "3mo"}
 
 
-def _download(tickers, period, interval, on_done=None):
+# Each stock's candles are kept briefly and shared by every list and caller: Nifty 100 reuses the Nifty 50
+# stocks just fetched, the time machine reuses the scan's, and two callers asking for the same stock at once
+# share one download. Matters most on Groww (one call per stock under a rate limit), e.g. after a restart.
+TICK_FRESH = {"1m": 30, "5m": 60, "15m": 120, "30m": 120, "60m": 300, "1d": 900, "1wk": 3600}
+_tick_cache = {}  # (ticker, period, interval) -> (time, candles)
+_tick_lock = threading.Lock()
+_inflight = {}  # (ticker, period, interval) -> Event set when that download ends
+
+
+def _download(tickers, period, interval, on_done=None, max_age=None):
+    """{ticker: candles}. Reuses candles fetched in the last max_age seconds (default TICK_FRESH)."""
+    age = TICK_FRESH.get(interval, 0) if max_age is None else max_age
+    now = time.time()
+    out, mine, others = {}, [], []
+    with _tick_lock:
+        for t in dict.fromkeys(tickers):
+            k = (t, period, interval)
+            hit = _tick_cache.get(k)
+            if hit and now - hit[0] < age:
+                out[t] = hit[1]
+            elif k in _inflight:
+                others.append((t, _inflight[k]))
+            else:
+                _inflight[k] = threading.Event()
+                mine.append(t)
+    for _ in out:
+        if on_done:
+            on_done()
+    got = {}
+    try:
+        if mine:
+            got = _download_fresh(mine, period, interval, on_done)
+    finally:
+        with _tick_lock:
+            for t in mine:
+                df = got.get(t)
+                if df is not None and len(df):
+                    _tick_cache[(t, period, interval)] = (time.time(), df)
+                ev = _inflight.pop((t, period, interval), None)
+                if ev:
+                    ev.set()
+            if len(_tick_cache) > 4000:  # drop the stale ones
+                cut = time.time() - 3600
+                for k in [k for k, v in _tick_cache.items() if v[0] < cut]:
+                    del _tick_cache[k]
+    out.update(got)
+    missing = []
+    for t, ev in others:  # someone else was already fetching these: wait for theirs
+        ev.wait(180)
+        with _tick_lock:
+            hit = _tick_cache.get((t, period, interval))
+        if hit:
+            out[t] = hit[1]
+            if on_done:
+                on_done()
+        else:
+            missing.append(t)
+    if missing:  # their download failed for these: try ourselves
+        out.update(_download_fresh(missing, period, interval, on_done))
+    return out
+
+
+def _download_fresh(tickers, period, interval, on_done=None):
     feed = feeds.active()  # Groww when connected (thread-safe, rate-limited); Yahoo otherwise or if it fails
     if feed:
         try:
@@ -633,7 +695,7 @@ def progress(mode, universe):
     return p
 
 
-def tracked_download(key, tickers, period, interval):
+def tracked_download(key, tickers, period, interval, max_age=None):
     """_download that reports progress under key = (mode, universe) for the pop-up."""
     mode, universe = key
     t0 = time.time()
@@ -647,11 +709,18 @@ def tracked_download(key, tickers, period, interval):
             if key in _progress:
                 _progress[key]["done"] += 1
 
-    data = _download(tickers, period, interval, on_done=tick)
+    data = _download(tickers, period, interval, on_done=tick, max_age=max_age)
     with _lock:
         if key in _progress:
             _progress[key].update(phase="analyse", done=len(tickers))
     return data
+
+
+def prefetch(mode, universe):
+    """Download a scan's candles into the shared cache without taking the scan lock."""
+    period, interval, _ = CONFIG[mode]
+    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]] + ([NIFTY] if mode == "intraday" else [])
+    _download(tickers, period, interval)
 
 
 def run_scan(mode, universe="nifty50", force=False):
@@ -679,7 +748,7 @@ def run_scan(mode, universe="nifty50", force=False):
                 hit = _cache.get(key)
                 if hit and time.time() - hit["ts"] < 5:
                     return hit["data"]
-            return _compute_scan(mode, universe, key)
+            return _compute_scan(mode, universe, key, fresh=force)
     finally:
         with _lock:
             _progress.pop(key, None)
@@ -695,7 +764,7 @@ def _bg_refresh(mode, universe, key):
 
 def _bg_compute(mode, universe, key):
     try:
-        with _scan_lock:
+        with feeds.background(), _scan_lock:
             _compute_scan(mode, universe, key)
     except Exception as e:
         print(f"background {mode} refresh failed:", e)
@@ -704,7 +773,7 @@ def _bg_compute(mode, universe, key):
             _refreshing.discard(key)
 
 
-def _compute_scan(mode, universe, key):
+def _compute_scan(mode, universe, key, fresh=False):
     period, interval, fn = CONFIG[mode]
     symbols = UNIVERSES[universe]["symbols"]
     tickers = [s + ".NS" for s in symbols]
@@ -716,7 +785,7 @@ def _compute_scan(mode, universe, key):
     if other and time.time() - other[0] < CACHE_TTL[mode]:
         data = other[1]  # Swing and Reversal read the same daily candles: no second download
     else:
-        data = tracked_download(key, tickers, period, interval)
+        data = tracked_download(key, tickers, period, interval, max_age=5 if fresh else None)  # Scan now: new candles
     with _lock:
         _raw_cache[key] = (time.time(), data)  # the intraday "time machine" reuses these candles
     # A symbol whose last candle is older than everyone else's has stopped updating (renamed,
@@ -800,7 +869,7 @@ def get_indices():
         return _idx_cache["data"]
     out = []
     try:
-        data = _download(list(INDEX_TICKERS.values()), "5d", "5m")
+        data = _download(list(INDEX_TICKERS.values()), "5d", "5m", max_age=10)  # own 60 s cache above
         for name, t in INDEX_TICKERS.items():
             df = data.get(t)
             if df is None or df.empty:
@@ -874,7 +943,7 @@ def _chart_frame(symbol, tf, max_age=30):
     hit = _df_cache.get((symbol, tf))
     if hit and time.time() - hit[0] < max_age:
         return symbol, hit[1]
-    df = _download([t], period, interval).get(t)
+    df = _download([t], period, interval, max_age=max_age).get(t)
     if df is not None and not df.empty:
         if len(_df_cache) > 100:
             _df_cache.clear()

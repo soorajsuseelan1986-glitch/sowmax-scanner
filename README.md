@@ -149,6 +149,15 @@ Ignore Groww's "static IP" note: that's only for placing orders, and this app on
   **post-close** candles after 15:30. The app keeps only the regular 09:15–15:30 session and fills any missing
   open/high/low from the close, so charts and the opening-range checks aren't distorted.
 - **Speed:** up to 8 requests at once, about 8 per second (under Groww's limits). A Nifty 50 scan takes about 7 s.
+- **Shared candles:** each stock's candles are kept briefly (60 s for 5-min, 15 min for daily) and shared by every
+  list and screen: Nifty 100 only downloads the 50 stocks Nifty 50 didn't, the time machine reuses the scan's, and
+  two requests for the same stock at once share one download. **Scan now** always fetches new candles; the Magic
+  Indicator and the index strip keep their own short caches on fresh candles.
+- **Your requests first:** background work (the warm-up after a restart, background refreshes, the backtest) waits
+  whenever a request someone is waiting for needs a Groww call, so it never slows down what you opened.
+- **After a restart** (a deploy, or Render waking the app up) the warm-up fills Intraday Nifty 50, then Intraday
+  Nifty 100 (only 50 more stocks), the Magic Indicator and Swing Nifty 50. It downloads before it scans, so it never
+  holds the one-scan-at-a-time lock while waiting for data.
 - **Login:** a fresh access token is made automatically each day after 06:00 IST, and again whenever Groww rejects one.
 - **Options:** contract list (expiries, strikes, lot sizes) from Groww's public instrument file, downloaded once a day;
   live premiums from Groww's option chain.

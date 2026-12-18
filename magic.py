@@ -218,7 +218,7 @@ def clean_index(df):
 def _data():
     def fetch():
         tickers = [v["ticker"] for v in INDICES.values()] + [VIX]
-        raw = _download(tickers, "5d", "5m")
+        raw = _download(tickers, "5d", "5m", max_age=10)  # its own 55 s cache is enough
         return {t: (clean_index(df) if t != VIX else df) for t, df in raw.items()}
     return _cached("data", 55, fetch)
 

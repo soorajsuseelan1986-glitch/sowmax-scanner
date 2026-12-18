@@ -96,8 +96,10 @@ def _refresh_later(universe):
         _bg.add(universe)
 
     def run():
+        import feeds
         try:
-            _fetch(universe, quiet=True)
+            with feeds.background():  # someone's request goes first
+                _fetch(universe, quiet=True)
         except Exception as e:
             print("[replay] background download failed:", e)
         finally:
