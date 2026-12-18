@@ -71,6 +71,12 @@ _last_call = [0.0]
 _slot_cv = threading.Condition()
 _waiting_fg = [0]  # requests someone is waiting for (not background) that want a slot
 MIN_GAP = 0.12  # seconds between calls: stay well under Groww's per-second limits
+# Calls take ~2 s from the server (most of it waiting on the network), so more of them run at once; the
+# per-second limit above is unchanged. One shared connection pool: each call no longer sets up a new secure
+# connection to Groww (several round trips from a US server to India).
+WORKERS = max(1, int(os.environ.get("GROWW_WORKERS", "16")))
+_http = requests.Session()
+_http.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=WORKERS + 8))
 
 
 def _slot():
@@ -164,7 +170,7 @@ def status():
 def _get(path, params=None, retry=True):
     tok = _token()
     _slot()  # stay well under Groww's per-second limits; requests someone waits for go first
-    r = requests.get(API + path, params=params, headers=_headers(tok), timeout=20)
+    r = _http.get(API + path, params=params, headers=_headers(tok), timeout=20)
     if r.status_code in (401, 403) and retry:
         _token(force=True)
         return _get(path, params, retry=False)
@@ -285,7 +291,7 @@ def download(tickers, period, interval, on_done=None):
 
     out = {}
     # parallel: the per-second rate limit is enforced in the request helper, so this just hides network latency
-    with ThreadPoolExecutor(max_workers=min(8, max(1, len(tickers)))) as ex:
+    with ThreadPoolExecutor(max_workers=min(WORKERS, max(1, len(tickers)))) as ex:
         for t, df in ex.map(one, tickers):
             if on_done:
                 on_done()
