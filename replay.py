@@ -169,6 +169,7 @@ def replay(universe="nifty50", day=None, at="09:20"):
         "elapsed": round(time.time() - t0, 1), "source": scanner.data_source(),
         "market": {"status": status, "label": label}, "indices": scanner.get_indices(),
         "results": results, "failed": failed, "outdated": [],
+        "nifty_score": nifty, "aplus_rules": scanner.APLUS,
         "replay": {"date": day.isoformat(), "time": at, "days": [d.isoformat() for d in days], "times": times(),
                    "live_day": live_day, "future": future, "summary": summary},
     }

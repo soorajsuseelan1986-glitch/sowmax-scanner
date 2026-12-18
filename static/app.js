@@ -42,8 +42,8 @@ function symCell(x) {
     : state.mode === "smc" ? `${x.bias} structure`
     : state.mode === "reversal" ? (x.stage ? `Reversal · ${x.stage.toLowerCase()}` : `${x.trend} trend`)
     : `${x.trend} trend`;
-  const ap = x.aplus ? ` <span class="aplus" title="A+ setup: strong signal, Nifty agrees, high volume, 10:00–13:00. Best-tested intraday trades.">A+</span>` : "";
-  return `<div class="symcell">${avatar(x.symbol)}<div><b>${x.symbol}</b>${ap}<small>${sub}</small></div></div>`;
+  const ap = x.aplus ? ` title="A+ setup: passes all 5 A+ checks (open the stock to see them)"` : "";
+  return `<div class="symcell"${ap}>${avatar(x.symbol, x.aplus ? "ap" : "")}<div><b>${x.symbol}</b><small>${x.aplus ? `<span class="ap-sub">A+ setup</span> · ` : ""}${sub}</small></div></div>`;
 }
 function rsiCell(x) {
   if (x.rsi == null) return "—";
@@ -288,6 +288,7 @@ function renderAll() {
   const d = state.data;
   state.renderErr = null;
   safe("chips", () => renderChips(d.results));  // first: drops filters that no longer match anything
+  safe("A+ note", () => renderApNote(d));
   safe("table", renderTable);
   safe("header", () => renderHeader(d));
   safe("stats", () => renderStats(d.results));
@@ -414,11 +415,45 @@ function pickOutcome(x) {
   </div>`;
 }
 
+// Intraday: how many A+ setups there are now, or why there are none (so an empty list doesn't look broken)
+function renderApNote(d) {
+  const el = $("#apNote"), ru = d.aplus_rules;
+  if (state.mode !== "intraday" || !ru) { el.hidden = true; return; }
+  const at = d.replay ? d.replay.time : d.as_of, nf = d.nifty_score;
+  const ap = d.results.filter((x) => x.aplus);
+  let html;
+  if (ap.length) {
+    const on = state.tags.has("A+ Setup");
+    html = `<span class="aplus">A+</span><span><b>${ap.length} A+ setup${ap.length > 1 ? "s" : ""}</b>${at ? ` at ${at}` : ""}: ${ap.slice(0, 5).map((x) => `<b>${x.symbol}</b> <span class="${x.score > 0 ? "up" : "down"}">${x.score > 0 ? "buy" : "sell"}</span>`).join(", ")}${ap.length > 5 ? " …" : ""}</span>
+      <button class="chip ${on ? "on" : ""}" id="apOnly">${on ? "Show all" : "Show only A+"}</button>`;
+  } else {
+    const nifty = nf == null ? null : `Nifty scores ${nf > 0 ? "+" : ""}${nf}`;
+    let why;
+    if (at && at < ru.from) why = `A+ setups start at ${ru.from} (earlier signals lost the most money)`;
+    else if (at && at > ru.to) why = `the A+ window closed at ${ru.to} (later signals have too little time to reach the target)`;
+    else if (nf == null) why = "no Nifty data, so the market check can't pass";
+    else if (Math.abs(nf) < ru.nifty) why = `${nifty}, and A+ needs ±${ru.nifty} or stronger (a mixed market lost money)`;
+    else {
+      const best = d.results.filter((x) => x.aplus_checks && x.aplus_checks.length)
+        .map((x) => ({ x, miss: x.aplus_checks.filter((c) => !c.ok) })).sort((a, b) => a.miss.length - b.miss.length).slice(0, 3);
+      why = `${nifty}, but no stock passes all 5 checks` + (best.length ? `. Closest: ${best.map((b) => `<b>${b.x.symbol}</b> (needs ${b.miss.map((c) => c.label.toLowerCase()).join(", ")})`).join(", ")}` : "");
+    }
+    html = `<span class="aplus off">A+</span><span><b>No A+ setups${at ? ` at ${at}` : ""}</b>: ${why}.</span>`;
+  }
+  el.innerHTML = html;
+  el.hidden = false;
+  const b = $("#apOnly");
+  if (b) b.addEventListener("click", () => {
+    state.tags.has("A+ Setup") ? state.tags.delete("A+ Setup") : state.tags.add("A+ Setup");
+    renderAll();
+  });
+}
+
 function renderChips(rs) {
   const counts = {};
   rs.forEach((x) => x.tags.forEach((t) => (counts[t] = (counts[t] || 0) + 1)));
   [...state.tags].forEach((t) => { if (!counts[t]) state.tags.delete(t); });
-  const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const sorted = Object.entries(counts).sort((a, b) => (b[0] === "A+ Setup") - (a[0] === "A+ Setup") || b[1] - a[1]);
   $("#tagChips").innerHTML = sorted.map(([t, n]) =>
     `<button class="chip ${tagCls(t)} ${state.tags.has(t) ? "on" : ""}" data-t="${t}">${t}<b>${n}</b></button>`).join("");
 }
@@ -716,7 +751,7 @@ function renderTable() {
     `<th data-k="${c.k}" class="${c.n ? "n" : ""} ${state.sort.key === c.k ? "sorted" + (state.sort.dir > 0 ? " asc" : "") : ""}">${c.t}</th>`).join("")}</tr>`;
   const rows = filtered();
   $("#tbody").innerHTML = rows.map((x, i) =>
-    `<tr data-s="${x.symbol}" style="animation-delay:${Math.min(i, 20) * 12}ms">${cols.map((c) => `<td class="${c.n ? "n" : ""} ${c.cls || ""}">${c.r(x)}</td>`).join("")}</tr>`).join("");
+    `<tr data-s="${x.symbol}" class="${x.aplus ? "ap-row" : ""}" style="animation-delay:${Math.min(i, 20) * 12}ms">${cols.map((c) => `<td class="${c.n ? "n" : ""} ${c.cls || ""}">${c.r(x)}</td>`).join("")}</tr>`).join("");
   $("#emptyMsg").innerHTML = state.data.results.length
     ? "No stocks match these filters."
     : `The scan came back with no stocks${state.data.failed && state.data.failed.length ? ` (no data for ${state.data.failed.length})` : ""}. Press <b>Scan now</b> to try again.`;

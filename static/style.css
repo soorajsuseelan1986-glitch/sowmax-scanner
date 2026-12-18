@@ -248,6 +248,18 @@ tbody tr:last-child td { border-bottom: 0; }
 .aplus { display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 5px; font-size: 10.5px; font-weight: 800; line-height: 16px;
   vertical-align: 1px; background: var(--accent); color: #fff; letter-spacing: .02em; }
 :root[data-theme="dark"] .aplus { color: #1a1206; }
+.avatar.ap { position: relative; box-shadow: 0 0 0 2px var(--accent); }
+.avatar.ap::after { content: "A+"; position: absolute; right: -7px; top: -7px; padding: 0 3px; border-radius: 5px; font: 800 9px/13px "Plus Jakarta Sans";
+  background: var(--accent); color: #fff; letter-spacing: 0; }
+:root[data-theme="dark"] .avatar.ap::after { color: #1a1206; }
+.ap-sub { color: var(--accent); font-weight: 800; }
+#tbl tbody tr.ap-row td:first-child { box-shadow: inset 3px 0 0 var(--accent), 1px 0 0 var(--line); }
+.ap-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; padding: 9px 12px; border-radius: 10px; font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.ap-note > span:nth-child(2) { flex: 1; min-width: 200px; }
+.ap-note .aplus { margin-left: 0; }
+.aplus.off { background: var(--line); color: var(--muted); }
+.ap-note .chip { flex: none; }
 #dAplus { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .ap-h { margin: 0 0 8px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
 .ap-h .aplus { margin-left: 0; }

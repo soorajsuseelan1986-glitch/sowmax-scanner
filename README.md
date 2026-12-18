@@ -192,7 +192,9 @@ A+). Rules and thresholds: `APLUS` in `scanner.py`.
   past time, so A+ flags there are what you would have seen then.
 - **Often there are none.** Outside 10:00 – 13:00, on a flat or mixed Nifty (score between −3 and +3), or when the
   movers have already run far from VWAP, the list has no A+ setups. That is the filter working: those are the
-  conditions that lost money.
+  conditions that lost money. A line above the table says which: "No A+ setups at 10:00: Nifty scores −3, and A+
+  needs ±4 or stronger", or names the closest stocks and what they're missing. When there are some, it lists them,
+  with a **Show only A+** button. A+ rows have a gold mark on the logo and a gold edge, so they stand out on phones.
 
 ### Signal since (Since column)
 Each intraday stock shows **since when its current signal has held today**, e.g. **Strong Buy · since 09:45**:
