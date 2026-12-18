@@ -144,7 +144,7 @@ def candidates(universe):
         if df is not None and len(df):
             dates = sorted(set(df.index.date))
             for j, day in enumerate(dates[1:], 1):  # needs the previous day for PDH / PDL
-                win = df[(df.index.date >= dates[max(0, j - 2)]) & (df.index.date <= day)]  # 3 days is plenty of warm-up
+                win = df[(df.index.date >= dates[max(0, j - 4)]) & (df.index.date <= day)]  # 5 days, like the live scan: rel volume vs the 4 days before
                 today = win[win.index.date == day]
                 sq = pd.Timestamp(datetime(day.year, day.month, day.day, *SQUARE_OFF), tz=IST)
                 # Live scans come first: pause while one runs, and always let other threads in.
