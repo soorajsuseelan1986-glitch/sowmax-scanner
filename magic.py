@@ -302,17 +302,6 @@ def detail(key):
     idx_t1 = spot + sign * idx_risk * 1.5
     idx_t2 = spot + sign * idx_risk * 3
 
-    T_exit = years_to_expiry(exp, now + pd.Timedelta(minutes=45))  # assume ~45 min holding for exits
-    entry = pick_q["ltp"] if pick_q else bs(spot, K, T_now, iv, kind)[0]
-    sl = bs(idx_sl, K, T_exit, iv, kind)[0]
-    t1 = bs(idx_t1, K, T_exit, iv, kind)[0]
-    t2 = bs(idx_t2, K, T_exit, iv, kind)[0]
-    # keep the option stop sensible: 12%–35% of premium
-    sl = min(max(sl, entry * 0.65), entry * 0.88)
-    risk = entry - sl
-    t1 = max(t1, entry + 1.5 * risk)
-    t2 = max(t2, entry + 3 * risk)
-
     # Option candles for the last 2 sessions (live from Groww, else modelled), then the Magic indicator on them
     days = sorted(set(df.index.date))
     view = df[df.index.date >= days[-2]] if len(days) > 1 else df
@@ -326,6 +315,18 @@ def detail(key):
         except Exception as e:
             print("live option candles failed:", e)
             odf = None
+    T_exit = years_to_expiry(exp, now + pd.Timedelta(minutes=45))  # assume ~45 min holding for exits
+    # the contract's own latest candle when we have it: the chain's per-strike LTPs have been seen a strike off
+    entry = float(odf["Close"].iloc[-1]) if odf is not None else pick_q["ltp"] if pick_q else bs(spot, K, T_now, iv, kind)[0]
+    sl = bs(idx_sl, K, T_exit, iv, kind)[0]
+    t1 = bs(idx_t1, K, T_exit, iv, kind)[0]
+    t2 = bs(idx_t2, K, T_exit, iv, kind)[0]
+    # keep the option stop sensible: 12%–35% of premium
+    sl = min(max(sl, entry * 0.65), entry * 0.88)
+    risk = entry - sl
+    t1 = max(t1, entry + 1.5 * risk)
+    t2 = max(t2, entry + 3 * risk)
+
     source = "live" if pick_q else "model"
     chart_source = "live" if odf is not None else "model"
     if odf is None:

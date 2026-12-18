@@ -204,18 +204,22 @@ def _scan(key):
 
     def one(job):
         kind, K, q = job
-        k_iv = (q and magic.implied_vol(q["ltp"], spot, K, T, kind)) or iv
-        delta = abs(magic.bs(spot, K, T, k_iv, kind)[1])
+        # Price each contract from its OWN latest candle (fetched by its exact handle). The option chain's
+        # per-strike LTPs have been seen a strike off, so they're only used to find the contracts.
         odf = _live_candles(feed, q["handle"]) if q else None
         src = "live" if odf is not None else "model"
+        px = float(odf["Close"].iloc[-1]) if odf is not None else None
+        k_iv = (px and magic.implied_vol(px, spot, K, T, kind)) or iv
+        delta = abs(magic.bs(spot, K, T, k_iv, kind)[1])
         if odf is None:
             odf = _model_candles(view, K, kind, exp, k_iv)
         try:
-            r = _grade(odf, kind, K, delta, idx_score, q["ltp"] if q else None, src == "live", now_min)
+            r = _grade(odf, kind, K, delta, idx_score, px, src == "live", now_min)
         except Exception as e:
             print(f"grade {key} {K} {kind} failed:", type(e).__name__, e)
             return None
         r["source"] = src
+        r["chain_ltp"] = q["ltp"] if q else None  # kept for checking the chain against the candles
         r["symbol"] = q["symbol"] if q else f"{key} {exp.strftime('%d %b').upper()} {int(K)} {kind}"
         r["atm"] = K == atm
         r["moneyness"] = "ATM" if K == atm else ("ITM" if (K < spot) == (kind == "CE") else "OTM")

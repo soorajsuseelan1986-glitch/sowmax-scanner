@@ -244,6 +244,33 @@ def chart_debug(symbol):
     })
 
 
+@app.get("/api/debug/chain/<key>")
+def chain_debug(key):
+    """Groww's raw option chain around ATM next to the instrument file's contracts, to check the strike mapping."""
+    import groww_data
+    import pandas as pd
+    key = key.upper()
+    if key not in magic.INDICES or not groww_data.connected():
+        abort(404)
+    exch, und = groww_data.UNDERLYING[key]
+    spot = float(request.args.get("spot", 0)) or None
+    df = groww_data._options_table()
+    df = df[(df["exchange"] == exch) & (df["underlying_symbol"] == und)]
+    today = pd.Timestamp.now(tz=scanner.IST).date()
+    exp = sorted(e for e in df["expiry_date"].unique() if e >= today)[0]
+    raw = groww_data._get(f"/option-chain/exchange/{exch}/underlying/{und}", {"expiry_date": exp.isoformat()})
+    strikes = raw.get("strikes") or {}
+    keys = sorted(strikes, key=lambda k: float(k))
+    if spot:
+        keys = sorted(keys, key=lambda k: abs(float(k) - spot))[:6]
+    sample = {k: strikes[k] for k in sorted(keys, key=float)[:6]}
+    inst = df[(df["expiry_date"] == exp) & df["strike_price"].isin([float(k) for k in sample])]
+    return jsonify({"expiry": exp.isoformat(), "top_keys": [k for k in raw if k != "strikes"],
+                    "underlying_ltp": raw.get("underlying_ltp"), "n_strikes": len(strikes), "sample": sample,
+                    "instruments": inst[["trading_symbol", "groww_symbol", "instrument_type", "strike_price"]]
+                    .sort_values(["strike_price", "instrument_type"]).to_dict("records")})
+
+
 @app.get("/api/chart/<path:symbol>")
 def chart(symbol):
     tf = request.args.get("tf") or ("5m" if request.args.get("mode") == "intraday" else "1d")
