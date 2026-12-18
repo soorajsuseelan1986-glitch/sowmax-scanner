@@ -147,6 +147,23 @@
       <div class="picks" id="picks"></div>
     </section>
 
+    <section class="ixc" id="ixChart" hidden>
+      <div class="ixc-head">
+        <div class="ixc-t"><b>Market</b><span class="muted" id="ixSub">5-min · live</span></div>
+        <div class="seg" id="ixPick">
+          <button data-s="NIFTY">NIFTY 50</button>
+          <button data-s="BANKNIFTY">BANK NIFTY</button>
+          <button data-s="NIFTYIT">NIFTY IT</button>
+          <button data-s="SENSEX">SENSEX</button>
+        </div>
+        <button class="icon-btn ixc-tg" id="ixToggle" aria-label="Hide the index chart">−</button>
+      </div>
+      <div class="ixc-body chart-area" id="ixBody">
+        <div class="ohlc" id="ixOhlc"></div>
+        <div class="chart ixc-chart" id="ixEl"></div>
+      </div>
+    </section>
+
     <section class="board">
       <div class="filters">
         <div class="search">

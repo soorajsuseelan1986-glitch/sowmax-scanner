@@ -289,6 +289,7 @@ function renderAll() {
   state.renderErr = null;
   safe("chips", () => renderChips(d.results));  // first: drops filters that no longer match anything
   safe("A+ note", () => renderApNote(d));
+  safe("index chart", () => drawIx());
   safe("table", renderTable);
   safe("header", () => renderHeader(d));
   safe("stats", () => renderStats(d.results));
@@ -447,6 +448,69 @@ function renderApNote(d) {
     state.tags.has("A+ Setup") ? state.tags.delete("A+ Setup") : state.tags.add("A+ Setup");
     renderAll();
   });
+}
+
+// ---------- Intraday: live 5-min index chart above the stock table ----------
+// Same chart as the drawer (your indicator choices, without the lower RSI/MACD pane). It reloads with the scan's
+// auto-refresh when the data is over a minute old. In the time machine it shows that day.
+const IX = (() => {
+  let sym = "NIFTY", open = true;
+  try { sym = localStorage.getItem("ixSym") || sym; open = localStorage.getItem("ixOpen") !== "0"; } catch {}
+  return { sym, open, chart: null, drawn: null, busy: false };
+})();
+const ixDayRange = (date) => {  // candle times are IST written as UTC seconds
+  const [y, m, d] = date.split("-").map(Number);
+  return [Date.UTC(y, m - 1, d, 9, 15) / 1000, Date.UTC(y, m - 1, d, 15, 30) / 1000];
+};
+async function drawIx(force = false) {
+  const box = $("#ixChart");
+  box.hidden = state.mode !== "intraday";
+  if (box.hidden) return;
+  $$("#ixPick button").forEach((b) => b.classList.toggle("on", b.dataset.s === IX.sym));
+  $("#ixToggle").textContent = IX.open ? "−" : "+";
+  $("#ixToggle").setAttribute("aria-label", IX.open ? "Hide the index chart" : "Show the index chart");
+  $("#ixBody").hidden = !IX.open;
+  if (!IX.open) { if (IX.chart) { IX.chart.remove(); IX.chart = null; IX.drawn = null; } return; }
+  const rp = state.data && state.data.replay;
+  $("#ixSub").textContent = rp ? `5-min · ${DAY_FMT(rp.date)} (time machine at ${rp.time})` : "5-min · live";
+  const key = `${IX.sym}|5m`, el = $("#ixEl");
+  let d = chartCache.get(key);
+  const fresh = d && Date.now() - d._t < 60e3;
+  const want = `${IX.sym}|${rp ? rp.date + " " + rp.time : "live"}|${document.documentElement.dataset.theme}`;
+  if (!force && fresh && IX.chart && IX.drawn === want) return;
+  if (!fresh) {
+    if (IX.busy) return;
+    IX.busy = true;
+    if (!IX.chart) el.innerHTML = `<div class="loading"><div class="spinner"></div><span>Loading ${IX.sym} 5-min chart…</span></div>`;
+    try {
+      const r = await fetch(`/api/chart/${encodeURIComponent(IX.sym)}?tf=5m`);
+      if (!r.ok) throw new Error();
+      d = await r.json();
+      d._t = Date.now();
+      chartCache.set(key, d);
+    } catch {
+      if (!IX.chart) el.innerHTML = `<div class="empty">${IX.sym} chart unavailable right now</div>`;
+      return;
+    } finally { IX.busy = false; }
+    if (state.mode !== "intraday" || !IX.open || key !== `${IX.sym}|5m`) return;  // moved on meanwhile
+  }
+  if (IX.chart) { IX.chart.remove(); IX.chart = null; }
+  el.innerHTML = "";
+  try {
+    let at = null;
+    if (rp) {  // the last candle finished by the chosen time (candle times are their start, IST as UTC)
+      const [y, m, dd] = rp.date.split("-").map(Number), [hh, mm] = rp.time.split(":").map(Number);
+      at = Date.UTC(y, m - 1, dd, hh, mm) / 1000 - 300;
+    }
+    IX.chart = buildChart(el, d, null, { ohlc: $("#ixOhlc"), osc: "off", levels: !rp, at });
+    if (rp) {  // time machine: show that day
+      const [a, b] = ixDayRange(rp.date);
+      if (d.candles.some((c) => c.time >= a && c.time <= b)) IX.chart.timeScale().setVisibleRange({ from: a, to: b });
+    }
+    IX.drawn = want;
+  } catch (e) {
+    el.innerHTML = `<div class="empty">Chart error: ${(e && e.message) || e}</div>`;
+  }
 }
 
 function renderChips(rs) {
@@ -915,7 +979,7 @@ window.addEventListener("unhandledrejection", (ev) => { if ($("#chart") && $("#c
 function buildChart(el, d, x, opts = {}) {
   const ohlcEl = opts.ohlc || $("#ohlc");
   // opts.clean: no indicators at all (Chart tab); only the SMC layer and its SL/target when SMC is on
-  const IN = opts.clean ? { plan: true } : prefs.ind, OSC = opts.clean ? "off" : prefs.osc;
+  const IN = opts.clean ? { plan: true } : prefs.ind, OSC = opts.clean ? "off" : (opts.osc || prefs.osc);
   const L = LightweightCharts;
   const css = getComputedStyle(document.documentElement);
   const v = (n) => css.getPropertyValue(n).trim();
@@ -950,13 +1014,16 @@ function buildChart(el, d, x, opts = {}) {
   d.candles = d.candles.filter((c) => ok(c.time) && ok(c.open) && ok(c.high) && ok(c.low) && ok(c.close));
   cs.setData(d.candles);
 
-  const vs = chart.addSeries(L.HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
-  chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
-  vs.setData(d.volume.map((b) => ({ time: b.time, value: b.value, color: b.up ? v("--up-line") : v("--down-line") })));
+  const hasVol = d.volume.some((b) => b.value > 0);  // indices have no volume: no empty volume strip or "Vol 0"
+  if (hasVol) {
+    const vs = chart.addSeries(L.HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
+    chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+    vs.setData(d.volume.map((b) => ({ time: b.time, value: b.value, color: b.up ? v("--up-line") : v("--down-line") })));
+  }
 
   const legendSeries = [];
   Object.entries(d.overlays).forEach(([name, pts]) => {
-    const st = OVERLAY_STYLE[name]; if (!st || !IN[st.ind]) return;
+    const st = OVERLAY_STYLE[name]; if (!st || !IN[st.ind] || !pts.length) return;
     const s = chart.addSeries(L.LineSeries, { color: col(st.color), lineWidth: st.width || 1.5, lineStyle: st.style || 0, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
     s.setData(name === "Supertrend" ? pts.map((p) => ({ time: p.time, value: p.value, color: p.up ? UP : DN })) : pts);
     if (name !== "Supertrend" && !name.startsWith("BB")) legendSeries.push([name, s, col(st.color)]);
@@ -970,7 +1037,7 @@ function buildChart(el, d, x, opts = {}) {
   }
   if ((opts.smc ?? IN[smcKey()]) && d.smc) marks.push(...drawSmc(chart, cs, d, UP, DN));
   if (marks.length) L.createSeriesMarkers(cs, marks.sort((a, b) => a.time - b.time));
-  if (IN.lvl) {
+  if (IN.lvl && opts.levels !== false) {  // the latest day's PDH / PDL / PDC
     Object.entries(d.levels).forEach(([k, p]) => p != null && cs.createPriceLine({ price: p, color: "#94a3b8", lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: k }));
   }
   if (plan) {
@@ -1009,11 +1076,13 @@ function buildChart(el, d, x, opts = {}) {
     const k = ch >= 0 ? "up" : "down";
     ohlcEl.innerHTML = `
       <div class="r1"><span>${d.symbol}</span><span class="tfb">${TF_LABEL[d.tf]}</span><span class="muted" style="font-size:11.5px">NSE · IST</span><span class="when">${fmtTime(c.time, intraday)}</span></div>
-      <div class="r2"><span>O<b class="${k}">${fmt(c.open)}</b></span><span>H<b class="${k}">${fmt(c.high)}</b></span><span>L<b class="${k}">${fmt(c.low)}</b></span><span>C<b class="${k}">${fmt(c.close)}</b></span><span><b class="${k}">${ch >= 0 ? "+" : ""}${ch.toFixed(2)}%</b></span><span>Vol<b>${fmtVol(volAt.get(c.time) || 0)}</b></span></div>
+      <div class="r2"><span>O<b class="${k}">${fmt(c.open)}</b></span><span>H<b class="${k}">${fmt(c.high)}</b></span><span>L<b class="${k}">${fmt(c.low)}</b></span><span>C<b class="${k}">${fmt(c.close)}</b></span><span><b class="${k}">${ch >= 0 ? "+" : ""}${ch.toFixed(2)}%</b></span>${hasVol ? `<span>Vol<b>${fmtVol(volAt.get(c.time) || 0)}</b></span>` : ""}</div>
       <div class="r3">${overAt.map(([nm, cc, m]) => `<span style="--c:${cc}">${nm} ${m.has(c.time) ? fmt(m.get(c.time)) : "—"}</span>`).join("")}${oscAt.size ? `<span style="--c:#a78bfa">${OSC.toUpperCase()} ${oscAt.has(c.time) ? oscAt.get(c.time).toFixed(OSC === "rsi" ? 1 : 2) : "—"}</span>` : ""}</div>`;
   };
-  paint(null);
-  chart.subscribeCrosshairMove((p) => paint(p && p.time != null ? p.time : null));
+  // opts.at: the candle the legend shows when the mouse isn't on the chart (time machine: the chosen time)
+  const rest = opts.at == null ? null : (d.candles.filter((c) => c.time <= opts.at).pop() || {}).time ?? null;
+  paint(rest);
+  chart.subscribeCrosshairMove((p) => paint(p && p.time != null ? p.time : rest));
   return chart;
 }
 
@@ -1880,6 +1949,7 @@ function applyTheme(t) {
   try { localStorage.setItem("theme", t); } catch {}
   if (state.data) renderHeader(state.data);
   if (state.mode === "magic" && mg.data) renderMagicDetail(mg.data);
+  drawIx(true);  // chart colours come from the theme
   if ($("#drawer").classList.contains("open")) openDrawer($("#dSym").textContent);
 }
 
@@ -1901,6 +1971,7 @@ function setMode(mode) {
   $("#tm").hidden = mode !== "intraday";
   if (mode !== "intraday") $("#bt").hidden = true;
   if (mode !== "intraday") $("#outlook").hidden = true;
+  if (mode !== "intraday") $("#ixChart").hidden = true;
   $("#stats").hidden = noScan;
   $(".board").hidden = noScan;
   $("#universeWrap").hidden = noScan;
@@ -1937,6 +2008,17 @@ function bind() {
     state.sig = b.dataset.f;
     $$("#sigFilter button").forEach((x) => x.classList.toggle("on", x === b));
     renderTable();
+  });
+  $("#ixPick").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || b.dataset.s === IX.sym) return;
+    IX.sym = b.dataset.s;
+    try { localStorage.setItem("ixSym", IX.sym); } catch {}
+    drawIx(true);
+  });
+  $("#ixToggle").addEventListener("click", () => {
+    IX.open = !IX.open;
+    try { localStorage.setItem("ixOpen", IX.open ? "1" : "0"); } catch {}
+    drawIx(true);
   });
   $("#tagChips").addEventListener("click", (e) => {
     const b = e.target.closest(".chip"); if (!b) return;

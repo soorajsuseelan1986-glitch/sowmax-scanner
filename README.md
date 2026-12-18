@@ -188,6 +188,14 @@ and **never closer than 0.6% of the price** (`MIN_STOP_PCT`). Target = 2× risk 
 backtest: tighter stops sit inside normal 5-minute noise and lost the most (−0.18R a trade with no floor vs −0.10R
 with 0.6%, Nifty 50, 12 Nov – 10 Dec 2026).
 
+### Market chart (Intraday tab)
+A live **5-min index chart** sits above the stock table: **NIFTY 50**, **BANK NIFTY**, **NIFTY IT** or **SENSEX**
+(your pick is remembered). It's the same chart as a stock's drawer (EMA 9/21, Supertrend, buy/sell arrows,
+previous-day high/low/close lines, following your indicator choices) without the RSI/MACD pane, and it reloads
+with the scan's auto-refresh. Indices have no volume, so there's no volume strip or VWAP. **−** hides it (also
+remembered). In the time machine it shows the chosen day, with the price legend at the chosen time and without
+the latest day's high/low lines.
+
 ### A+ setups (the signals worth trading)
 Taking every intraday signal **lost money**: −0.12R a trade after costs (Nifty 100, 59 trading days, Sep – Dec 2026).
 A signal is flagged **A+** (gold badge next to the stock, **A+ Setup** tag and filter chip, listed first) only when

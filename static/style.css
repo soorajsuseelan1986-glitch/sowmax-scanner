@@ -313,6 +313,21 @@ footer { margin-top: 18px; }
 .tb-btn:hover { color: var(--text); }
 .fs-out, .chart-card.fs .fs-in { display: none; } .chart-card.fs .fs-out { display: block; }
 .chart-area { position: relative; padding: 4px 6px 6px; }
+/* Intraday: live index chart above the stock table */
+.ixc { margin-bottom: 18px; padding: 12px 14px 8px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.ixc-head { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.ixc-t { display: flex; align-items: baseline; gap: 8px; margin-right: auto; }
+.ixc-t b { font-size: 15px; }
+.ixc-t .muted { font-size: 12px; }
+.ixc-tg { width: 32px; height: 32px; font-size: 18px; font-weight: 700; }
+.ixc-body { margin-top: 8px; padding: 0; }
+.ixc-chart { height: 360px; }
+@media (max-width: 720px) {
+  .ixc { padding: 10px 10px 6px; }
+  .ixc-head .seg { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .ixc-head .seg button { flex: none; padding: 0 10px; }
+  .ixc-chart { height: 300px; }
+}
 .chart { position: relative; height: 470px; }
 .ohlc { position: absolute; z-index: 3; top: 10px; left: 14px; right: 90px; pointer-events: none; display: flex; flex-direction: column; gap: 3px; }
 .ohlc .r1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; font-weight: 700; }
