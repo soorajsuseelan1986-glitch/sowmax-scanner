@@ -173,7 +173,12 @@ Ignore Groww's "static IP" note: that's only for placing orders, and this app on
   holds the one-scan-at-a-time lock while waiting for data.
 - **Login:** a fresh access token is made automatically each day after 06:00 IST, and again whenever Groww rejects one.
 - **Options:** contract list (expiries, strikes, lot sizes) from Groww's public instrument file, downloaded once a day;
-  live premiums from Groww's option chain.
+  live premiums from Groww's option chain. **The chain can lag**: on 18 Dec after the close its own NIFTY price was
+  25,728 (NIFTY closed at 25,808) and every LTP was that old (25800 CE at ₹93.05 while it traded at ₹120.35).
+  So the chain's index price is checked against the live index: if it's more than 0.15% off, each strike is priced
+  from **its own latest 5-min candle** instead (fetched by its exact contract, cached 30 s). This covers the Magic
+  ladder and entry, the Options Strategy legs and paper-trade values. Index Intraday always prices from candles.
+  To look at the raw chain: `/api/debug/chain/NIFTY?spot=25800` (login needed).
 
 ---
 
@@ -430,7 +435,7 @@ premium's Supertrend kept 12–30% below entry, T1 = 1.5R, T2 = 2.5R, and risk /
 checklist. Filters: All / Calls / Puts / Buys only.
 
 **Data:** with Groww connected (the deployed site), premiums and 5-min candles are **live** (one option-chain call per
-side plus one candle call per strike). Without Groww, premiums are **modelled** with Black-Scholes from the index
+side to find the contracts, plus one candle call per strike; each strike's price is its own latest candle). Without Groww, premiums are **modelled** with Black-Scholes from the index
 (India VIX as volatility): the VWAP and volume checks are skipped and the premium only echoes the index.
 These rules are **not backtested** on real option prices (Groww doesn't keep expired weekly contracts): check
 the premium in your broker before you trade. Link straight to it: `/?mode=idxopt&index=BANKNIFTY`.

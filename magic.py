@@ -5,6 +5,7 @@ implied volatility is backed out of its live price. Otherwise premiums are MODEL
 (India VIX as implied volatility). Always check the live premium in your broker before trading.
 """
 import math
+from concurrent.futures import ThreadPoolExecutor
 import time
 from datetime import date, datetime, timedelta
 
@@ -64,6 +65,40 @@ def implied_vol(price, S, K, T, kind):
         else:
             hi = mid
     return (lo + hi) / 2
+
+
+STALE = 0.0015  # chain index price more than 0.15% from the live index = a lagging snapshot
+
+
+def chain_prices(chain, spot):
+    """({strike: price}, stale?) for a live option chain, checked against the live index.
+
+    The broker's chain can lag: its own index price was 25,728 while NIFTY closed at 25,808, and its LTPs
+    were that old too. Then each strike is priced from its own latest 5-min candle (fetched by its exact
+    contract), cached 30 s; a strike whose candles can't be fetched is left out (modelled)."""
+    rows, cs = chain["rows"], chain.get("spot")
+    if not cs or abs(cs / spot - 1) <= STALE:
+        return {k: q["ltp"] for k, q in rows.items()}, False
+    feed = chain.get("feed") or feeds.active()
+
+    def one(item):
+        k, q = item
+        key = ("px", q["handle"])
+        hit = _cache.get(key)
+        if hit and time.time() - hit[0] < 30:
+            return k, hit[1]
+        try:
+            df = feed.option_candles(q["handle"], days=4)
+            px = float(df["Close"].iloc[-1]) if df is not None and len(df) else None
+        except Exception as e:
+            print("option candle price failed:", q["handle"], type(e).__name__, e)
+            px = None
+        if px:
+            _cache[key] = (time.time(), px)
+        return k, px
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return {k: px for k, px in ex.map(one, rows.items()) if px}, True
 
 
 def _live_chain(key, cfg, spot, kind, now):
@@ -274,15 +309,16 @@ def detail(key):
     step = cfg["step"]
     atm = round(spot / step) * step
     ladder, ivs = [], {}
+    prices, stale = chain_prices(live, spot) if live else ({}, False)
     for k in range(-5, 6):
         K = atm + k * step
-        q = live["rows"].get(float(K)) if live else None
-        k_iv = (q and implied_vol(q["ltp"], spot, K, T_now, kind)) or iv
+        q_px = prices.get(float(K))
+        k_iv = (q_px and implied_vol(q_px, spot, K, T_now, kind)) or iv
         prem, delta = bs(spot, K, T_now, k_iv, kind)
-        if q:
-            prem = q["ltp"]
+        if q_px:
+            prem = q_px
         ivs[K] = k_iv
-        ladder.append({"strike": K, "premium": _r(prem), "delta": _r(abs(delta)), "live": bool(q),
+        ladder.append({"strike": K, "premium": _r(prem), "delta": _r(abs(delta)), "live": bool(q_px),
                        "iv": _r(k_iv * 100, 1),
                        "moneyness": "ATM" if K == atm else ("ITM" if (K < spot) == (kind == "CE") else "OTM")})
     pick = min(ladder, key=lambda r: abs(r["delta"] - 0.55))
@@ -317,7 +353,7 @@ def detail(key):
             odf = None
     T_exit = years_to_expiry(exp, now + pd.Timedelta(minutes=45))  # assume ~45 min holding for exits
     # the contract's own latest candle when we have it: the chain's per-strike LTPs have been seen a strike off
-    entry = float(odf["Close"].iloc[-1]) if odf is not None else pick_q["ltp"] if pick_q else bs(spot, K, T_now, iv, kind)[0]
+    entry = float(odf["Close"].iloc[-1]) if odf is not None else pick["premium"]
     sl = bs(idx_sl, K, T_exit, iv, kind)[0]
     t1 = bs(idx_t1, K, T_exit, iv, kind)[0]
     t2 = bs(idx_t2, K, T_exit, iv, kind)[0]
@@ -369,7 +405,7 @@ def detail(key):
         "components": comps, "vix": _r(vix), "iv": _r(iv * 100, 1),
         "expiry": exp.isoformat(), "days_to_expiry": (exp - now.date()).days,
         "strike": int(K), "symbol": sym, "lot": lot, "delta": pick["delta"],
-        "source": source, "chart_source": chart_source, "feed": live["feed"].NAME if live else None, "tradingsymbol": pick_q["symbol"] if pick_q else None,
+        "source": source, "chart_source": chart_source, "chain_stale": stale, "feed": live["feed"].NAME if live else None, "tradingsymbol": pick_q["symbol"] if pick_q else None,
         "plan": {
             "entry": _r(entry), "sl": _r(sl), "t1": _r(t1), "t2": _r(t2),
             "idx_sl": _r(idx_sl), "idx_t1": _r(idx_t1), "idx_t2": _r(idx_t2),

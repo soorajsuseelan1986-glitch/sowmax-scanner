@@ -369,7 +369,9 @@ def option_chain(key, kind, strikes, now):
     if not rows:
         return None
     lot = int(float(df["lot_size"].iloc[0] or 0))
-    return {"expiry": exp, "lot": lot, "rows": rows}
+    # the chain's own index price: it can lag the live index (seen ~80 NIFTY points behind after the close)
+    spot = float(chain.get("underlying_ltp") or 0) or None
+    return {"expiry": exp, "lot": lot, "rows": rows, "spot": spot}
 
 
 def option_candles(handle, days=10):

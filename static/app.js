@@ -1263,7 +1263,9 @@ function renderMagicDetail(d) {
       <span>${d.symbol}</span><span class="b">BUY ${fmt(p.entry * r)}</span><span class="s">SL ${fmt(p.sl * r)}</span>
       <span class="t">T1 ${fmt(p.t1 * r)}</span><span class="t">T2 ${fmt(p.t2 * r)}</span><span>Magic ${d.score > 0 ? "+" : ""}${d.score}</span>`;
   }
-  $("#mgLadderNote").textContent = d.source === "live" ? `· live premiums from ${FEED_TXT[d.feed] || "broker"}, ★ = auto-selected` : "· model premiums, ★ = auto-selected";
+  $("#mgLadderNote").textContent = d.source !== "live" ? "· model premiums, ★ = auto-selected"
+    : d.chain_stale ? `· ${FEED_TXT[d.feed] || "broker"}'s option chain is lagging: premiums from each contract's latest 5-min candle, ★ = auto-selected`
+    : `· live premiums from ${FEED_TXT[d.feed] || "broker"}, ★ = auto-selected`;
   $("#mgModel").textContent = mg.view === "option"
     ? (d.chart_source === "live" ? `${d.symbol} · 5 min · live premium (${FEED_TXT[d.feed] || "broker"}) · IV ${d.iv}%`
                                  : `${d.symbol} · 5 min · modelled premium (Black-Scholes, IV ${d.iv}%)`)

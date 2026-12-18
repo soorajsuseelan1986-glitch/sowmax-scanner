@@ -206,8 +206,9 @@ def _chains(spot, strikes, exp, now):
         if not ch or ch["expiry"] != exp:
             continue
         lot = ch["lot"] or lot
-        for k, q in ch["rows"].items():
-            out[(kind, float(k))] = q["ltp"]
+        prices, _ = magic.chain_prices(ch, spot)  # a lagging chain is priced from each contract's candles
+        for k, px in prices.items():
+            out[(kind, float(k))] = px
     return out, lot
 
 
