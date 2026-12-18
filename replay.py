@@ -21,6 +21,11 @@ from scanner import IST, _lock, _r, _raw_cache, scan_intraday_one
 from universe import UNIVERSES
 
 BAR = pd.Timedelta(minutes=5)
+FRESH = 90  # seconds: newer candles than this are used as they are
+STALE_OK = 20 * 60  # older than FRESH but newer than this: used at once while fresh ones download in the background
+_bg = set()  # universes downloading in the background
+_results = {}  # (universe, day, time, candles' timestamp) -> replay result, so a time already seen is instant
+MAX_RESULTS = 300
 FIRST, LAST = (9, 20), (15, 30)  # earliest time with a finished candle; market close
 
 
@@ -33,22 +38,60 @@ def times():
     return out
 
 
-def _candles(universe):
-    """Intraday 5-min candles for the universe, reusing the last intraday scan's download if fresh."""
+def _candles(universe, need_after=None):
+    """(timestamp, candles) for the universe, reusing the last intraday scan's or replay's download.
+    Fresh (< FRESH s): used as is. Up to STALE_OK old: used at once and refreshed in the background, so
+    picking times doesn't wait for a download (slow on Groww: ~100 stocks under a rate limit), unless
+    need_after (a time) is past the newest candle in it: then it waits for new candles."""
     key = ("intraday", universe)
     with _lock:
         hit = _raw_cache.get(key)
-    if hit and time.time() - hit[0] < 90:
-        return hit[1]
-    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]] + [scanner.NIFTY]
-    try:
-        data = scanner.tracked_download(key, tickers, "5d", "5m")  # shows in the "scanning…" pop-up
-    finally:
-        with _lock:
-            scanner._progress.pop(key, None)
+    if hit:
+        age = time.time() - hit[0]
+        newest = max((df.index[-1] for df in hit[1].values() if df is not None and len(df)), default=None)
+        covers = need_after is None or (newest is not None and newest + BAR >= need_after)
+        if age < FRESH and covers:
+            return hit
+        if age < STALE_OK and covers:
+            if scanner.market_status()[0] == "open":
+                _refresh_later(universe)
+            return hit
+    return _fetch(universe)
+
+
+def _refresh_later(universe):
     with _lock:
-        _raw_cache[key] = (time.time(), data)
-    return data
+        if universe in _bg:
+            return
+        _bg.add(universe)
+
+    def run():
+        try:
+            _fetch(universe, quiet=True)
+        except Exception as e:
+            print("[replay] background download failed:", e)
+        finally:
+            with _lock:
+                _bg.discard(universe)
+    import threading
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _fetch(universe, quiet=False):
+    key = ("intraday", universe)
+    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]] + [scanner.NIFTY]
+    if quiet:  # background: no "scanning…" pop-up
+        data = scanner._download(tickers, "5d", "5m")
+    else:
+        try:
+            data = scanner.tracked_download(key, tickers, "5d", "5m")  # shows in the "scanning…" pop-up
+        finally:
+            with _lock:
+                scanner._progress.pop(key, None)
+    hit = (time.time(), data)
+    with _lock:
+        _raw_cache[key] = hit
+    return hit
 
 
 def _outcome(r, after, live_day):
@@ -93,7 +136,7 @@ def _outcome(r, after, live_day):
 
 def replay(universe="nifty50", day=None, at="09:20"):
     t0 = time.time()
-    data = _candles(universe)
+    ts, data = _candles(universe)
     # trading days in the data that have a previous day (the scan needs yesterday's high/low/close)
     all_days = sorted({d for df in data.values() if df is not None and len(df) for d in df.index.date})
     days = all_days[1:]
@@ -109,6 +152,17 @@ def replay(universe="nifty50", day=None, at="09:20"):
     now = pd.Timestamp.now(tz=IST)
     live_day = day == now.date() and scanner.market_status()[0] == "open"
     future = cutoff > now
+    if day == now.date():  # today: the candles must reach the chosen time (or now)
+        ts, data = _candles(universe, need_after=min(cutoff, now))
+    # Past days never change, so their results are kept whatever the download; today's only for the same candles.
+    rkey = (universe, now.date(), day, at, ts if day == now.date() else None)  # today's date: the day list changes overnight
+    with _lock:
+        done = _results.get(rkey)
+    if done:
+        status, label = scanner.market_status()
+        return {**done, "updated": datetime.now().astimezone().isoformat(timespec="seconds"), "elapsed": round(time.time() - t0, 2),
+                "market": {"status": status, "label": label}, "indices": scanner.get_indices(),
+                "replay": {**done["replay"], "live_day": live_day, "future": future}}
 
     nf = data.get(scanner.NIFTY)
     try:  # Nifty's score at the same time, for the A+ check
@@ -162,7 +216,7 @@ def replay(universe="nifty50", day=None, at="09:20"):
     except Exception as e:
         print("replay outlook failed:", e)
         look = None
-    return {
+    result = {
         "outlook": look,
         "mode": "intraday", "universe": universe, "universe_name": UNIVERSES[universe]["name"],
         "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -173,3 +227,8 @@ def replay(universe="nifty50", day=None, at="09:20"):
         "replay": {"date": day.isoformat(), "time": at, "days": [d.isoformat() for d in days], "times": times(),
                    "live_day": live_day, "future": future, "summary": summary},
     }
+    with _lock:
+        if len(_results) >= MAX_RESULTS:
+            _results.clear()
+        _results[rkey] = result
+    return result

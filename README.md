@@ -259,7 +259,11 @@ at any time, and what happened next:
   1:2 target you only need to win more than 1 in 3, so this is a better score than the win rate.
 - **A+ setups** are flagged as they were at the chosen time (Nifty scored at that time too), with their 1.5R targets.
   Tick the **A+ Setup** chip to see how only those trades went.
-- Code: [`replay.py`](replay.py). It reuses the last intraday scan's candles, so replays are instant after a scan.
+- Code: [`replay.py`](replay.py). Speed: it reuses the last intraday scan's (or replay's) candles. Up to 20 minutes
+  old they're used at once while fresh ones download in the background, so picking times never waits for a download
+  (slow on Groww, which limits requests a second), unless you pick a time later than the newest candle today.
+  Every result is kept: a time you've already looked at comes back instantly, and past days are kept until midnight.
+  Only the last 5 days of candles are scanned (Groww sends ~8), which halves the work on Render's small CPU.
 
 ### Backtest (last month)
 **📊 Backtest last month** in the Time machine bar replays the intraday scanner over about a month (~20 trading days)

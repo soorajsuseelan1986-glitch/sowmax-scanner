@@ -313,6 +313,9 @@ def scan_intraday_one(sym, df, min_stop=None, nifty=None):
     days = sorted(df["date"].unique())
     if len(days) < 2:
         return None
+    if len(days) > RVOL_DAYS + 1:  # Groww sends ~8 days: use the last 5, like Yahoo and the backtest (and half the work)
+        days = days[-(RVOL_DAYS + 1):]
+        df = df[df["date"] >= days[0]]
     today, prev = days[-1], days[-2]
     td = df[df["date"] == today]
     pdf = df[df["date"] == prev]
