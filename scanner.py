@@ -239,10 +239,11 @@ def intraday_plan(ltp, score, st, st_dir, a, min_stop=None):
 
 
 # A+ setup: the filters that turned the intraday signals from losing to winning in a 60-day backtest
-# (Nifty 100, Sep–Dec 2026: every first signal -0.12R a trade; A+ only +0.10R, positive in both halves
+# (Nifty 100, Sep–Dec 2026: every first signal -0.12R a trade; A+ only +0.12R, positive in both halves
 # of the period and for small changes to each threshold). Strongest single filter: trade WITH Nifty.
+# A+ trades use a closer 1.5R target: 32% reach it (vs 19% at 2R) for the same profit per trade.
 NIFTY = "^NSEI"
-APLUS = {"score": 5, "rvol": 1.5, "nifty": 4, "from": "10:00", "to": "13:00"}
+APLUS = {"score": 5, "rvol": 1.5, "nifty": 4, "from": "10:00", "to": "13:00", "vwap_atr": 2.0, "rr": 1.5}
 APLUS_TAG = "A+ Setup"
 
 
@@ -254,8 +255,9 @@ def nifty_score(df):
     return r["score"] if r else None
 
 
-def aplus_check(score, rvol, nifty, at):
-    """The A+ checklist for one signal: [{label, ok, detail}]. A+ = every item ok."""
+def aplus_check(score, rvol, nifty, at, ext=None):
+    """The A+ checklist for one signal: [{label, ok, detail}]. A+ = every item ok.
+    ext: how far price has run from VWAP in its direction, in ATRs (5-min)."""
     side = 1 if score > 0 else -1 if score < 0 else 0
     a = APLUS
     items = [
@@ -268,6 +270,9 @@ def aplus_check(score, rvol, nifty, at):
          "detail": f"{rvol:.2f}× usual (need {a['rvol']}×+)" if rvol is not None else "no volume history"},
         {"label": "Time of day", "ok": at is not None and a["from"] <= at <= a["to"],
          "detail": f"{at} (A+ window {a['from']}–{a['to']}; 09:15–10:00 and after 13:00 lost money)"},
+        {"label": "Not chasing", "ok": ext is not None and ext <= a["vwap_atr"],
+         "detail": "no VWAP" if ext is None else
+                   f"{ext:.1f} ATR from VWAP (need {a['vwap_atr']:g} or less; stretched moves hit the target less)"},
     ]
     for c in items:
         c["ok"] = bool(c["ok"])  # plain bool: numpy's doesn't go into JSON
@@ -392,13 +397,18 @@ def scan_intraday_one(sym, df, min_stop=None, nifty=None):
         since = since_bars = before = None
 
     at = min(df.index[-1] + pd.Timedelta(minutes=5), pd.Timestamp.now(tz=IST)).strftime("%H:%M")  # end of the last candle
-    aplus = aplus_check(score, rvol, nifty, at) if score else []
+    side = 1 if score > 0 else -1
+    ext = (ltp - vwap) * side / last["atr"] if last["atr"] else None
+    aplus = aplus_check(score, rvol, nifty, at, ext) if score else []
     is_aplus = bool(aplus) and all(c["ok"] for c in aplus)
+    rr = REWARD_RISK
     if is_aplus:
         tags.insert(0, APLUS_TAG)
+        rr = APLUS["rr"]
+        tgt = ltp + side * rr * abs(ltp - sl)  # closer target for A+: hit far more often
 
     return {
-        "aplus": is_aplus, "aplus_checks": aplus,
+        "aplus": is_aplus, "aplus_checks": aplus, "rr": rr,
         "symbol": sym, "ltp": _r(ltp), "chg": _r((ltp - pdc) / pdc * 100),
         "open": _r(day_open), "high": _r(day_high), "low": _r(day_low), "prev_close": _r(pdc),
         "vwap": _r(vwap), "rsi": _r(last["rsi"], 1), "rvol": _r(rvol),

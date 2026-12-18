@@ -337,7 +337,7 @@ footer { margin-top: 18px; }
 .rr { grid-column: 1 / -1; margin-top: 6px; }
 .rr-bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; gap: 3px; }
 .rr-bar i:first-child { flex: 1; background: var(--down); border-radius: 99px; }
-.rr-bar i:last-child { flex: 2; background: var(--up); border-radius: 99px; }
+.rr-bar i:last-child { flex: var(--rr, 2); background: var(--up); border-radius: 99px; }
 .rr-l { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); font-weight: 600; margin-top: 6px; }
 .plan .note { grid-column: 1 / -1; font-size: 12px; color: var(--muted); margin: 4px 0 0; }
 

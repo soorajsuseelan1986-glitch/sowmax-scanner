@@ -169,17 +169,22 @@ with 0.6%, Nifty 50, 12 Nov – 10 Dec 2026).
 ### A+ setups (the signals worth trading)
 Taking every intraday signal **lost money**: −0.12R a trade after costs (Nifty 100, 59 trading days, Sep – Dec 2026).
 A signal is flagged **A+** (gold badge next to the stock, **A+ Setup** tag and filter chip, listed first) only when
-all four hold:
+all five hold:
 1. **Strong signal**: 5 or more of the 6 checks agree.
 2. **Nifty agrees**: Nifty 50 itself scores +4 or more on the same 6 checks for a buy (−4 or less for a sell). This
    is the filter that matters most; without it the edge is gone.
 3. **Volume**: relative volume 1.5× or more.
 4. **Time**: the signal is on a candle ending 10:00 – 13:00. Signals at 09:30 were the worst (−0.16R), and after
    13:30 there's too little time left to reach the target.
+5. **Not chasing**: price is no more than 2 ATR (5-min) from VWAP in the trade's direction. Stretched moves reached
+   the target less often and gave back more.
 
-A+ only: **+0.10R a trade** (48% win rate, profit factor 1.23, about 15 trades a day across Nifty 100), positive in both
-halves of the period and with each threshold nudged up or down. It is a modest edge on a short sample (8 of 13
-weeks were up), not a guarantee. Watch the **A+ setups only** line in the Backtest to see if it still holds.
+A+ trade plans use a **closer target: 1.5R** instead of 2R (same stop). 32% of A+ trades reach it, against 19% at 2R,
+and the profit per trade is no lower.
+
+A+ only: **+0.12R a trade** (52% win rate, 32% reach the target, about 10 trades a day across Nifty 100), positive
+in both halves of the period and with each threshold nudged up or down. It is a modest edge on a short sample,
+not a guarantee. Watch the **A+ setups only** line in the Backtest to see if it still holds.
 The drawer shows the A+ checklist for each stock, with what's missing. Rules: `APLUS` in `scanner.py`.
 
 ### Signal since (Since column)

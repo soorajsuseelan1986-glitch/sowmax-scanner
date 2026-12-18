@@ -586,7 +586,7 @@ function renderBacktest(d) {
     ${(() => { const a = d.aplus, ru = d.aplus_rules; if (!ru) return ""; return `<div class="bt-aplus"><span class="aplus">A+</span> <b>A+ setups only</b>${a
       ? `: <b>${a.n}</b> trades, win rate <b>${a.win_rate}%</b>, <b class="${cls(a.exp)}">${R(a.exp)}</b> a trade, total <b class="${cls(a.total)}">${a.total > 0 ? "+" : ""}${a.total}R</b>, profit factor <b>${a.pf ?? "—"}</b>.`
       : ": no A+ trades in this period."}
-      <span class="muted">A+ = ${ru.score}+ of 6 checks, Nifty scoring ${ru.nifty}+ the same way, volume ${ru.rvol}×+ usual, entry ${ru.from}–${ru.to}.</span></div>`; })()}
+      <span class="muted">A+ = ${ru.score}+ of 6 checks, Nifty scoring ${ru.nifty}+ the same way, volume ${ru.rvol}×+ usual, entry ${ru.from}–${ru.to}, within ${ru.vwap_atr} ATR of VWAP; target ${ru.rr}R.</span></div>`; })()}
     <div class="tm-stats bt-stats">
       <div class="tm-s"><b>${o.n}</b><span>Trades (first signal per stock per day)</span></div>
       <div class="tm-s"><b>${o.win_rate}%</b><span>Win rate (need &gt; 33% at 1:${d.reward_risk})</span></div>
@@ -754,15 +754,16 @@ function openDrawer(sym) {
   $("#dAplus").innerHTML = apc.length ? `<h4 class="ap-h">${x.aplus ? `<span class="aplus">A+</span> A+ setup` : `Not an A+ setup <span class="muted">· ${apc.filter((c) => c.ok).length} of ${apc.length}</span>`}</h4>
     <ul class="checks">${apc.map((c) => `<li><span class="ic ${c.ok ? "u" : "d"}">${c.ok ? "✓" : "✕"}</span><span class="l">${c.label}</span>
       <span class="vv ${c.ok ? "up" : "muted"}">${c.ok ? "Yes" : "No"}</span><span class="dt">${c.detail}</span></li>`).join("")}</ul>
-    <p class="note">A+ signals made +0.10R a trade in a 60-day backtest, against −0.12R for every signal. Check the Backtest for how they're doing lately.</p>` : "";
+    <p class="note">A+ signals made +0.12R a trade in a 60-day backtest, against −0.12R for every signal, with a closer 1.5R target that 1 in 3 trades reached. Check the Backtest for how they're doing lately.</p>` : "";
+  $("#dRR").textContent = `· 1 : ${x.rr || 2} risk-reward${x.aplus ? " (A+: closer target)" : ""}`;
   const side = x.score > 0 ? "Long" : x.score < 0 ? "Short" : null;
   const risk = x.sl != null ? Math.abs(x.entry - x.sl) : 0;
   $("#dPlan").innerHTML = side
     ? `<div class="box"><div class="k">${x.trigger ? "Buy above" : side + " entry"}</div><div class="v">${fmt(x.entry)}</div></div>
        <div class="box sl"><div class="k">Stop loss</div><div class="v down">${fmt(x.sl)}</div></div>
        <div class="box tg"><div class="k">Target</div><div class="v up">${fmt(x.target)}</div></div>
-       <div class="rr"><div class="rr-bar"><i></i><i></i></div>
-         <div class="rr-l"><span class="down">Risk ₹${fmt(risk)}/share (${(risk / x.entry * 100).toFixed(2)}%)</span><span class="up">Reward ₹${fmt(risk * 2)}/share</span></div></div>
+       <div class="rr"><div class="rr-bar" style="--rr:${x.rr || 2}"><i></i><i></i></div>
+         <div class="rr-l"><span class="down">Risk ₹${fmt(risk)}/share (${(risk / x.entry * 100).toFixed(2)}%)</span><span class="up">Reward ₹${fmt(Math.abs(x.target - x.entry))}/share</span></div></div>
        ${(() => { const z = sizeOf(x); return z ? `<div class="pos">
          <div><small>Quantity</small><b>${z.q.toLocaleString("en-IN")}</b></div>
          <div><small>If stopped out</small><b class="down">−${rupees(z.risk)}</b></div>

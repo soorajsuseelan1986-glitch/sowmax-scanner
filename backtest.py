@@ -55,9 +55,9 @@ def _candles(universe):
     return data
 
 
-def _walk(side, entry, dist, hi, lo, close, times):
+def _walk(side, entry, dist, hi, lo, close, times, rr=None):
     """Run one trade through the candles after entry. Returns (status, exit price, exit time)."""
-    sl, tgt = entry - side * dist, entry + side * scanner.REWARD_RISK * dist
+    sl, tgt = entry - side * dist, entry + side * (rr or scanner.REWARD_RISK) * dist
     for t, h, l in zip(times, hi, lo):
         if (l <= sl) if side > 0 else (h >= sl):
             return "stop", sl, t
@@ -170,7 +170,7 @@ def candidates(universe):
                         continue
                     days_seen.add(day)
                     out.append({
-                        "sym": sym, "day": day, "slot": slot, "signal": r["signal"], "tags": r["tags"], "aplus": r["aplus"],
+                        "sym": sym, "day": day, "slot": slot, "signal": r["signal"], "tags": r["tags"], "aplus": r["aplus"], "rr": r["rr"],
                         "side": 1 if r["score"] > 0 else -1, "entry": r["ltp"], "raw": abs(r["ltp"] - r["sl"]),
                         "hi": after["High"].values, "lo": after["Low"].values, "close": after["Close"].values,
                         "times": [(t + BAR).strftime("%H:%M") for t in after.index],
@@ -187,7 +187,7 @@ def _trades(cands, min_stop, cost):
     out = []
     for c in cands:
         dist = max(c["raw"], c["entry"] * min_stop / 100)
-        status, px, at = _walk(c["side"], c["entry"], dist, c["hi"], c["lo"], c["close"], c["times"])
+        status, px, at = _walk(c["side"], c["entry"], dist, c["hi"], c["lo"], c["close"], c["times"], c["rr"])
         R = _r_multiple(c["side"], c["entry"], dist, px, cost)
         out.append({**c, "status": status, "exit": px, "at": at, "R": R, "risk_pct": dist / c["entry"] * 100,
                     "pct": ((px - c["entry"]) * c["side"] / c["entry"] - cost / 100) * 100})
