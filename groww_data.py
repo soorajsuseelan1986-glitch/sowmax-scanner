@@ -374,5 +374,22 @@ def option_chain(key, kind, strikes, now):
     return {"expiry": exp, "lot": lot, "rows": rows, "spot": spot}
 
 
+def expiries(key):
+    """Expiries still listed in the instrument file (expired contracts drop out of it)."""
+    exch, und = UNDERLYING[key]
+    df = _options_table()
+    return sorted(df[(df["exchange"] == exch) & (df["underlying_symbol"] == und)]["expiry_date"].unique())
+
+
+def contracts(key, kind, strikes, expiry):
+    """{strike: {"symbol", "handle"}} for listed contracts of one expiry (for the time machine)."""
+    exch, und = UNDERLYING[key]
+    df = _options_table()
+    df = df[(df["exchange"] == exch) & (df["underlying_symbol"] == und) & (df["instrument_type"] == kind)
+            & (df["expiry_date"] == expiry) & df["strike_price"].isin({float(s) for s in strikes})]
+    lot = int(float(df["lot_size"].iloc[0] or 0)) if len(df) else None
+    return {r["strike_price"]: {"symbol": r["trading_symbol"], "handle": r["groww_symbol"]} for _, r in df.iterrows()}, lot
+
+
 def option_candles(handle, days=10):
     return candles(handle, "5minute", days, segment="FNO")

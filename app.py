@@ -323,14 +323,22 @@ def idxopt_scan():
     key = request.args.get("key", "NIFTY").upper()
     if key not in magic.INDICES:
         abort(404)
+    import re
+    day, at = request.args.get("date", ""), request.args.get("time", "")
+    if (day or at) and not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at)):
+        return jsonify({"error": "Use date=YYYY-MM-DD and time=HH:MM."}), 400
     try:
-        data = optscan.scan(key, force=request.args.get("force") == "1")
+        data = optscan.scan(key, force=request.args.get("force") == "1", day=day or None, hhmm=at or None)
+        days = optscan.days_available(key)
     except Exception as e:
         print("idxopt failed:", type(e).__name__, e)
-        data = None
+        data, days = None, []
+    extra = {"tm_days": days, "bar": get_indices(), "market": optscan.market()}
+    if data and data.get("error"):
+        return jsonify({**data, **extra}), 404
     if not data:
-        return jsonify({"error": f"{key} data isn't available right now. Try again in a minute."}), 503
-    return jsonify({**data, "bar": get_indices(), "market": optscan.market()})
+        return jsonify({"error": f"{key} data isn't available right now. Try again in a minute.", **extra}), 503
+    return jsonify({**data, **extra})
 
 
 @app.get("/api/strategy")

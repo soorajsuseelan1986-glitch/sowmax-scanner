@@ -45,9 +45,9 @@ def _lock(key):
 # Option candles: live from the feed, else modelled from the index
 # --------------------------------------------------------------------------
 
-def _live_candles(feed, handle):
+def _live_candles(feed, handle, days=4):
     try:
-        df = feed.option_candles(handle, days=4)
+        df = feed.option_candles(handle, days=days)
         return df if df is not None and len(df) >= 6 else None
     except Exception as e:
         print("option candles failed:", handle, type(e).__name__, e)
@@ -155,16 +155,132 @@ def _verdict(r, thin):
 
 
 # --------------------------------------------------------------------------
-# The scan
+# Time machine: what happened after the chosen time
 # --------------------------------------------------------------------------
 
-def _scan(key):
+SQUARE_OFF = 15 * 60 + 15  # intraday option buys are closed by 15:15
+
+
+def _cut(df, ts):
+    """Rows whose 5-min candle had finished by ts (works for tz-aware or naive indexes)."""
+    t = ts if df.index.tz is not None else ts.tz_localize(None)
+    return df[df.index <= t - pd.Timedelta(minutes=5)]
+
+
+def _after(df, ts):
+    """The same day's candles from ts until the 15:15 square-off."""
+    t = ts if df.index.tz is not None else ts.tz_localize(None)
+    d = df[(df.index > t - pd.Timedelta(minutes=5)) & (df.index.date == t.date())]
+    mins = d.index.hour * 60 + d.index.minute
+    return d[mins < SQUARE_OFF]
+
+
+def _outcome(after, plan, lot):
+    """Follow the plan on the candles after entry: book half at T1 (stop to entry), the rest at T2, the
+    break-even stop or the 15:15 close. A candle that touches both stop and target counts as the stop."""
+    e, sl, t1, t2 = plan["entry"], plan["sl"], plan["t1"], plan["t2"]
+    if not len(after):
+        return {"result": "none", "text": "After 15:15: no time left to trade that day", "pnl": None, "pnl_lot": None,
+                "r": None, "win": None, "at": None, "best_pct": None, "pnl_pct": None}
+    hi, lo = float(after["High"].max()), float(after["Low"].min())
+    best = _r((hi / e - 1) * 100, 1)
+    half, stop = False, sl
+    for t, r in after.iterrows():
+        tm = t.strftime("%H:%M")
+        if not half:
+            if r["Low"] <= sl:
+                return _res("stop", f"Stop-loss hit at {tm}", sl - e, e, sl, lot, best, tm)
+            if r["High"] >= t1:
+                half, stop, t1_at = True, e, tm
+                if r["High"] >= t2:
+                    return _res("t2", f"Target 1 and Target 2 hit at {tm}", ((t1 - e) + (t2 - e)) / 2, e, sl, lot, best, tm)
+        else:
+            if r["Low"] <= stop:
+                return _res("t1", f"Target 1 hit at {t1_at}, rest out at entry at {tm}", (t1 - e) / 2, e, sl, lot, best, tm)
+            if r["High"] >= t2:
+                return _res("t2", f"Target 1 at {t1_at}, Target 2 at {tm}", ((t1 - e) + (t2 - e)) / 2, e, sl, lot, best, tm)
+    c, tm = float(after["Close"].iloc[-1]), (after.index[-1] + pd.Timedelta(minutes=5)).strftime("%H:%M")
+    if half:
+        return _res("t1", f"Target 1 hit at {t1_at}, rest closed at {tm} (₹{c:.2f})", ((t1 - e) + (c - e)) / 2, e, sl, lot, best, tm)
+    return _res("close", f"Neither hit: closed at {tm} at ₹{c:.2f}", c - e, e, sl, lot, best, tm)
+
+
+def _res(result, text, pnl, e, sl, lot, best, tm):
+    return {"result": result, "text": text, "at": tm, "pnl": _r(pnl), "pnl_pct": _r(pnl / e * 100, 1),
+            "r": _r(pnl / (e - sl), 2) if e > sl else None, "pnl_lot": _r(pnl * lot, 0),
+            "win": pnl > 0, "best_pct": best}
+
+
+def _tally(rows, verdicts):
+    picked = [r for r in rows if r["verdict"] in verdicts and r.get("outcome") and r["outcome"]["pnl"] is not None]
+    if not picked:
+        return {"n": 0}
+    wins = sum(r["outcome"]["win"] for r in picked)
+    return {"n": len(picked), "wins": wins, "losses": len(picked) - wins,
+            "targets": sum(r["outcome"]["result"] in ("t1", "t2") for r in picked),
+            "stops": sum(r["outcome"]["result"] == "stop" for r in picked),
+            "r": _r(sum(r["outcome"]["r"] or 0 for r in picked), 2),
+            "pnl_lot": _r(sum(r["outcome"]["pnl_lot"] for r in picked), 0)}
+
+
+# --------------------------------------------------------------------------
+# The scan (live, or as at a past time)
+# --------------------------------------------------------------------------
+
+_oc = {}  # (handle, days) -> (time, candles): option candles shared by time-machine scans
+
+
+def _tm_data():
+    def fetch():
+        from scanner import _download
+        tickers = [v["ticker"] for v in magic.INDICES.values()] + [magic.VIX]
+        raw = _download(tickers, "1mo", "5m", max_age=300)
+        return {t: (magic.clean_index(df) if t != magic.VIX else df) for t, df in raw.items()}
+    return magic._cached("tm_data", 300, fetch)
+
+
+def _tm_candles(feed, handle, days, ttl):
+    hit = _oc.get((handle, days))
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    df = _live_candles(feed, handle, days)
+    if df is not None:
+        _oc[(handle, days)] = (time.time(), df)
+    return df
+
+
+def days_available(key="NIFTY"):
+    """Days the time machine can show, newest first, with whether real option candles exist for them."""
     cfg = magic.INDICES[key]
-    data = magic._data()
-    idx = data.get(cfg["ticker"])
+    idx = _tm_data().get(cfg["ticker"])
+    if idx is None or not len(idx):
+        return []
+    feed = feeds.active()
+    listed = set()
+    if feed and hasattr(feed, "expiries"):
+        try:
+            listed = set(feed.expiries(key))
+        except Exception as e:
+            print("expiries failed:", type(e).__name__, e)
+    out = []
+    for d in sorted(set(idx.index.date), reverse=True)[:-1]:
+        exp = magic.next_expiry(cfg["expiry"], pd.Timestamp(datetime(d.year, d.month, d.day, 9, 30), tz=IST))
+        out.append({"date": d.isoformat(), "live": exp in listed, "expiry": exp.isoformat()})
+    return out
+
+
+def _scan(key, at=None):
+    cfg = magic.INDICES[key]
+    data = magic._data() if at is None else _tm_data()
+    idx_all = data.get(cfg["ticker"])
     vix_df = data.get(magic.VIX)
-    if idx is None or len(idx) < 40:
+    if idx_all is None or len(idx_all) < 40:
         return None
+    idx = idx_all if at is None else _cut(idx_all, at)
+    if at is not None and (not len(idx) or idx.index[-1].date() != at.date()):
+        return {"error": f"No {cfg['name']} candles finished by {at.strftime('%H:%M')} on {at.strftime('%d %b')}."}
+    if vix_df is not None and at is not None:
+        vix_df = _cut(vix_df, at)
     vix = float(vix_df["Close"].iloc[-1]) if vix_df is not None and len(vix_df) else 14.0
     iv = vix / 100 * cfg["iv_mult"]
 
@@ -176,50 +292,68 @@ def _scan(key):
     as_of = imf.index[-1]
     now_min = as_of.hour * 60 + as_of.minute + 5  # the last candle has closed 5 min after its start
 
-    now = pd.Timestamp.now(tz=IST)
+    now = pd.Timestamp.now(tz=IST) if at is None else at
     step = cfg["step"]
     atm = round(spot / step) * step
     strikes = [atm + k * step for k in range(-STRIKES_EACH_SIDE, STRIKES_EACH_SIDE + 1)]
 
     feed = feeds.active()
-    chains = {}
-    if feed:
+    found, lot = {}, None  # kind -> {strike: {"symbol", "handle", ...}}
+    if at is None and feed:
+        exp = None
         for kind in ("CE", "PE"):
             try:
-                chains[kind] = feed.option_chain(key, kind, strikes, now)
+                ch = feed.option_chain(key, kind, strikes, now)
             except Exception as e:
                 print(f"option chain {key} {kind} failed:", type(e).__name__, e)
-    live = bool(chains.get("CE") or chains.get("PE"))
-    any_chain = chains.get("CE") or chains.get("PE")
-    exp = any_chain["expiry"] if any_chain else magic.next_expiry(cfg["expiry"], now)
-    lot = (any_chain and any_chain["lot"]) or cfg["lot"]
+                ch = None
+            if ch:
+                found[kind], exp, lot = ch["rows"], ch["expiry"], ch["lot"] or lot
+        exp = exp or magic.next_expiry(cfg["expiry"], now)
+    else:
+        exp = magic.next_expiry(cfg["expiry"], now)
+        if feed and hasattr(feed, "contracts"):
+            for kind in ("CE", "PE"):
+                try:
+                    found[kind], l2 = feed.contracts(key, kind, strikes, exp)
+                    lot = l2 or lot
+                except Exception as e:
+                    print(f"contracts {key} {kind} failed:", type(e).__name__, e)
+    lot = lot or cfg["lot"]
     T = magic.years_to_expiry(exp, now)
-    view = idx[idx.index.date >= days[-2]] if len(days) > 1 else idx
+    # index candles the model prices from: from the day before through the end of the chosen day
+    day_end = idx_all[idx_all.index.date <= as_of.date()]
+    view = day_end[day_end.index.date >= days[-2]] if len(days) > 1 else day_end
+    back = max(4, (pd.Timestamp.now(tz=IST).date() - as_of.date()).days + 4)
+    ttl = 60 if as_of.date() == pd.Timestamp.now(tz=IST).date() else 1800
 
-    jobs = []
-    for kind in ("CE", "PE"):
-        rows = (chains.get(kind) or {}).get("rows") or {}
-        for K in strikes:
-            jobs.append((kind, K, rows.get(float(K))))
+    jobs = [(kind, K, (found.get(kind) or {}).get(float(K))) for kind in ("CE", "PE") for K in strikes]
 
     def one(job):
         kind, K, q = job
-        # Price each contract from its OWN latest candle (fetched by its exact handle). The option chain's
-        # per-strike LTPs have been seen a strike off, so they're only used to find the contracts.
-        odf = _live_candles(feed, q["handle"]) if q else None
+        # Price each contract from its OWN candles (fetched by its exact handle): the option chain's LTPs can lag.
+        full = None
+        if q:
+            full = _live_candles(feed, q["handle"]) if at is None else _tm_candles(feed, q["handle"], min(back, 30), ttl)
+        odf = full if (full is None or at is None) else _cut(full, at)
+        if odf is not None and (len(odf) < 6 or odf.index[-1].date() != as_of.date()):
+            odf = full = None  # no trading in this contract by then -> model
         src = "live" if odf is not None else "model"
         px = float(odf["Close"].iloc[-1]) if odf is not None else None
         k_iv = (px and magic.implied_vol(px, spot, K, T, kind)) or iv
         delta = abs(magic.bs(spot, K, T, k_iv, kind)[1])
         if odf is None:
-            odf = _model_candles(view, K, kind, exp, k_iv)
+            full = _model_candles(view, K, kind, exp, k_iv)
+            odf = full if at is None else _cut(full, at)
         try:
             r = _grade(odf, kind, K, delta, idx_score, px, src == "live", now_min)
         except Exception as e:
             print(f"grade {key} {K} {kind} failed:", type(e).__name__, e)
             return None
+        if at is not None:
+            r["outcome"] = _outcome(_after(full, at), r["plan"], lot)
         r["source"] = src
-        r["chain_ltp"] = q["ltp"] if q else None  # kept for checking the chain against the candles
+        r["chain_ltp"] = q.get("ltp") if q else None  # kept for checking the chain against the candles
         r["symbol"] = q["symbol"] if q else f"{key} {exp.strftime('%d %b').upper()} {int(K)} {kind}"
         r["atm"] = K == atm
         r["moneyness"] = "ATM" if K == atm else ("ITM" if (K < spot) == (kind == "CE") else "OTM")
@@ -241,35 +375,48 @@ def _scan(key):
         r.pop("_idx_full"); r.pop("_now_min")
     rows.sort(key=lambda r: (RANK[r["verdict"]], -r["score"], abs(r["strike"] - atm)))
 
+    n_live = sum(r["source"] == "live" for r in rows)
     bias = "CALL" if idx_score >= magic.THRESHOLD else "PUT" if idx_score <= -magic.THRESHOLD else "WAIT"
-    return {
+    out = {
         "key": key, "name": cfg["name"], "exchange": cfg["exchange"],
         "spot": _r(spot), "chg": _r((spot / iprev - 1) * 100), "pts": _r(spot - iprev),
         "score": round(idx_score), "bias": bias, "threshold": magic.THRESHOLD, "vix": _r(vix),
         "expiry": exp.isoformat(), "days_to_expiry": (exp - now.date()).days, "lot": lot, "atm": int(atm),
-        "source": "live" if live else "model", "feed": feed.NAME if (feed and live) else None,
+        "source": "live" if n_live else "model", "live_rows": n_live, "feed": feed.NAME if (feed and n_live) else None,
         "as_of": as_of.strftime("%H:%M"), "as_of_day": as_of.date().isoformat(),
         "window": {"first": "09:30", "last": "14:30"},
         "rows": rows, "strong": sum(r["verdict"] == "STRONG BUY" for r in rows),
         "checks": [{"name": n, "pts": p} for n, p in CHECKS],
         "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    if at is not None:
+        out["tm"] = {"date": at.date().isoformat(), "time": at.strftime("%H:%M"),
+                     "strong": _tally(rows, ("STRONG BUY",)), "buys": _tally(rows, ("STRONG BUY", "BUY"))}
+    return out
 
 
-def scan(key="NIFTY", force=False):
+def scan(key="NIFTY", force=False, day=None, hhmm=None):
+    """Live scan, or with day="YYYY-MM-DD" and hhmm="HH:MM" the scan as it stood then plus what happened after."""
     key = key.upper()
     if key not in magic.INDICES:
         raise KeyError(key)
-    hit = _cache.get(key)
-    if hit and not force and time.time() - hit[0] < TTL:
+    at = None
+    if day and hhmm:
+        at = pd.Timestamp(f"{day} {hhmm}", tz=IST)
+        if at > pd.Timestamp.now(tz=IST):
+            return {"error": "That time hasn't happened yet."}
+    ck = (key, day, hhmm) if at is not None else key
+    ttl = TTL if at is None else (60 if at.date() == pd.Timestamp.now(tz=IST).date() else 600)
+    hit = _cache.get(ck)
+    if hit and not force and time.time() - hit[0] < ttl:
         return hit[1]
-    with _lock(key):  # one scan at a time per index; others wait and reuse it
-        hit = _cache.get(key)
-        if hit and time.time() - hit[0] < (5 if force else TTL):
+    with _lock(ck):  # one scan at a time per view; others wait and reuse it
+        hit = _cache.get(ck)
+        if hit and time.time() - hit[0] < (5 if force else ttl):
             return hit[1]
-        out = _scan(key)
-        if out:
-            _cache[key] = (time.time(), out)
+        out = _scan(key, at)
+        if out and not out.get("error"):
+            _cache[ck] = (time.time(), out)
         return out
 
 

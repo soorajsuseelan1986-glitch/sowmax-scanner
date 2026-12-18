@@ -1134,3 +1134,23 @@ td.tagcell { min-width: 190px; max-width: 290px; }
   .io-sc i { width: 34px; }
   .io-plan { white-space: normal; word-break: break-word; }
 }
+
+/* Index Intraday time machine */
+.io-res { display: grid; grid-template-columns: auto 1fr 1fr; gap: 10px 18px; align-items: center; margin-bottom: 14px; padding: 14px 18px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.io-res-t { font-weight: 800; font-size: 14px; }
+.io-res-k small { display: block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.io-res-k b { display: block; font-size: 16px; margin: 2px 0; }
+.io-res-k span { font: 600 12px var(--mono); }
+.io-what { margin: 0 0 8px; font-size: 13px; padding: 8px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.io-pick .io-what { grid-column: 1 / -1; margin: 0; }
+.io-what.win { background: var(--up-bg); border-color: var(--up-line); }
+.io-what.loss { background: var(--down-bg); border-color: var(--down-line); }
+.oc { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+.oc.win { background: var(--up-bg); color: var(--up); border: 1px solid var(--up-line); }
+.oc.loss { background: var(--down-bg); color: var(--down); border: 1px solid var(--down-line); }
+.oc.flat { background: var(--neutral-bg); color: var(--muted); }
+.io-list td small { display: block; margin-top: 3px; font: 700 11.5px var(--mono); }
+@media (max-width: 640px) {
+  .io-res { grid-template-columns: 1fr; }
+  .io-list .hs { display: none; }
+}

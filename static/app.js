@@ -277,7 +277,7 @@ function renderClosedNote() {
   const m = state.market, box = $("#closedNote");
   const d = state.mode === "idxopt" ? io.data : state.data;
   const live = ["intraday", "smc", "magic", "options", "idxopt"].includes(state.mode) && !(state.mode === "intraday" && state.replay)
-    && !(state.mode === "options" && os_.tm);
+    && !(state.mode === "options" && os_.tm) && !(state.mode === "idxopt" && io.tm);
   if (!m || m.status === "open" || !live) { box.hidden = true; return; }
   const day = d && d.as_of_day ? DAY_FMT(d.as_of_day) : "the last trading day";
   const what = m.status === "pre" ? "Pre-open (9:00–9:15)" : m.label;
@@ -1524,34 +1524,93 @@ function loadChartTab(force) {
 
 // ---------- Index Intraday: index option strikes graded for an intraday buy ----------
 const io = { key: (() => { try { return localStorage.getItem("ioKey") || "NIFTY"; } catch { return "NIFTY"; } })(),
-             filter: "all", data: null, open: null, busy: false };
+             filter: "all", data: null, open: null, busy: false, tm: null, days: [] };  // tm: {date, time}
 const IO_VD = { "STRONG BUY": ["s", "Strong buy"], BUY: ["b", "Buy"], WATCH: ["w", "Watch"], AVOID: ["a", "Avoid"] };
 const ioVd = (v) => `<span class="vd ${IO_VD[v][0]}">${IO_VD[v][1]}</span>`;
 const ioSym = (d, r) => `<span class="ixn">${d.key} </span>${r.strike}<span class="k ${r.kind}">${r.kind}</span>`;
 
+const ioMoney = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}₹${fmt(Math.abs(v), 0)}`;
+const ioOc = (o) => o.result === "stop" ? ["loss", "✗ Stop"] : o.result === "t2" ? ["win", "✓ Target 2"] : o.result === "t1" ? ["win", "✓ Target 1"]
+  : o.result === "close" ? [o.pnl > 0 ? "win" : o.pnl < 0 ? "loss" : "flat", `Closed ${o.pnl_pct > 0 ? "+" : ""}${o.pnl_pct}%`] : ["flat", "—"];
+
+function ioTmSet(tm) {
+  io.tm = tm; io.open = null;
+  const u = new URL(location.href);
+  u.searchParams.set("mode", "idxopt");
+  if (tm) { u.searchParams.set("date", tm.date); u.searchParams.set("at", tm.time); }
+  else { u.searchParams.delete("date"); u.searchParams.delete("at"); }
+  history.replaceState(null, "", u);
+  renderClosedNote();
+  loadIdxOpt(true);
+}
+
+function renderIoTm() {
+  const box = $("#ioTm"); if (!box) return;
+  const days = io.days || [], tm = io.tm;
+  const open = state.market && state.market.status === "open";
+  const day = tm ? tm.date : (days[0] && days[0].date) || istToday();
+  const upto = day === istToday() ? (open ? istSlot() : "15:30") : "99:99";
+  const times = TM_TIMES.filter((t) => t >= "09:30" && t <= "15:10" && t <= upto);
+  const quick = ["09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "13:00", "14:00"].filter((t) => t <= upto);
+  const info = days.find((x) => x.date === day);
+  box.innerHTML = `
+    <div class="os-tm-row">
+      <span class="os-tm-t">⏱ Time machine</span>
+      <button class="chip ${tm ? "" : "on"}" data-live="1">● Live</button>
+      <select id="ioTmDay" aria-label="Day">${days.map((x) => `<option value="${x.date}" ${x.date === day ? "selected" : ""}>${DAY_FMT(x.date)}${x.live ? "" : " · modelled"}</option>`).join("")}</select>
+      <select id="ioTmTime" aria-label="Time"><option value="">Time…</option>${times.map((t) => `<option ${tm && tm.time === t ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <span class="os-tm-q">${quick.map((t) => `<button class="chip ${tm && tm.time === t ? "on" : ""}" data-t="${t}">${t}</button>`).join("")}</span>
+    </div>
+    <p class="muted os-tm-hint">${tm ? `Showing the scan as it stood at <b>${tm.time}</b> on <b>${DAY_FMT(tm.date)}</b>, and whether each trade then hit its target or its stop.${info && !info.live ? " Modelled premiums: there are no real option candles for that day (the broker drops expired weekly contracts)." : ""}`
+      : "Pick a day and time to scan the option strikes as they stood then, and see whether each trade succeeded or failed."}</p>`;
+  box.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.live) return ioTmSet(null);
+    if (b.dataset.t) ioTmSet({ date: $("#ioTmDay").value || day, time: b.dataset.t });
+  };
+  $("#ioTmTime").onchange = (e) => { if (e.target.value) ioTmSet({ date: $("#ioTmDay").value, time: e.target.value }); };
+  $("#ioTmDay").onchange = (e) => ioTmSet({ date: e.target.value, time: (tm && tm.time) || "10:30" });
+}
+
+function renderIoRes(d) {
+  const box = $("#ioRes");
+  if (!d.tm) { box.hidden = true; return; }
+  const line = (label, t) => !t.n ? `<div class="io-res-k"><small>${label}</small><b>None</b><span class="muted">no trades at this time</span></div>`
+    : `<div class="io-res-k"><small>${label}</small><b><span class="up">${t.wins} won</span> · <span class="down">${t.losses} lost</span></b>
+       <span class="muted">${t.targets} hit target · ${t.stops} stopped · </span><span class="${t.pnl_lot > 0 ? "up" : t.pnl_lot < 0 ? "down" : ""}">${ioMoney(t.pnl_lot)}/lot total (${t.r > 0 ? "+" : ""}${t.r}R)</span></div>`;
+  box.innerHTML = `<div class="io-res-t">Result after ${d.tm.time} · ${DAY_FMT(d.tm.date)}</div>${line("Strong buys", d.tm.strong)}${line("All buys (Strong + Buy)", d.tm.buys)}`;
+  box.hidden = false;
+}
+
 async function loadIdxOpt(force = false) {
-  const btn = $("#refresh"), key = io.key;
+  const btn = $("#refresh"), key = io.key, tm = io.tm, want = `${key} ${tm ? tm.date + " " + tm.time : ""}`;
   $$("#ioPick button").forEach((b) => b.classList.toggle("on", b.dataset.k === key));
   $$("#ioSide button").forEach((b) => b.classList.toggle("on", b.dataset.f === io.filter));
   if (io.busy && !force) return;
   io.busy = true;
   btn.disabled = true; btn.querySelector("span").textContent = "Scanning…";
-  if (!io.data || io.data.key !== key) {
+  renderIoTm();
+  if (!io.data || io.data.key !== key || !!io.data.tm !== !!tm || (tm && (io.data.tm.date !== tm.date || io.data.tm.time !== tm.time))) {
+    $("#ioRes").hidden = true;
     $("#ioSum").innerHTML = ""; $("#ioBest").innerHTML = "";
-    $("#ioList").innerHTML = `<div class="loading"><div class="spinner"></div><span>Scanning ${key} option strikes…</span></div>`;
+    $("#ioList").innerHTML = `<div class="loading"><div class="spinner"></div><span>${tm ? `Scanning ${key} options as at ${tm.time}, ${DAY_FMT(tm.date)}…` : `Scanning ${key} option strikes…`}</span></div>`;
   }
+  const now = () => `${io.key} ${io.tm ? io.tm.date + " " + io.tm.time : ""}`;
   try {
-    const r = await fetch(`/api/idxopt?key=${key}${force ? "&force=1" : ""}`);
+    const r = await fetch(`/api/idxopt?key=${key}${tm ? `&date=${tm.date}&time=${tm.time}` : ""}${force ? "&force=1" : ""}`);
     const d = await r.json();
+    if (d.tm_days) { io.days = d.tm_days; }
+    if (now() !== want || state.mode !== "idxopt") return;
+    renderIoTm();
     if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-    if (io.key !== key || state.mode !== "idxopt") return;
     io.data = d;
     renderHeader({ indices: d.bar || [], market: d.market });
     renderIdxOpt();
     renderClosedNote();
-    $("#foot").textContent = `Index Intraday · ${d.name} options · updated ${new Date().toLocaleTimeString("en-IN")}`;
+    $("#foot").textContent = `Index Intraday · ${d.name} options · ${d.tm ? `time machine ${d.tm.time}, ${DAY_FMT(d.tm.date)}` : `updated ${new Date().toLocaleTimeString("en-IN")}`}`;
   } catch (e) {
-    if (io.key === key) $("#ioList").innerHTML = `<div class="io-none" style="margin:14px">Could not scan ${key} options: ${e.message}</div>`;
+    $("#ioSum").innerHTML = ""; $("#ioBest").innerHTML = ""; $("#ioRes").hidden = true;
+    if (now() === want) $("#ioList").innerHTML = `<div class="io-none" style="margin:14px">Could not scan ${key} options: ${e.message}</div>`;
   } finally {
     io.busy = false;
     btn.disabled = false; btn.querySelector("span").textContent = state.mode === "idxopt" ? "Refresh" : "Scan now";
@@ -1569,7 +1628,7 @@ function renderIdxOpt() {
     ["Expiry", exp, `<span class="muted">${d.days_to_expiry === 0 ? "today" : `${d.days_to_expiry}d left`} · ATM ${d.atm}</span>`],
     ["Lot size", d.lot, `<span class="muted">India VIX ${fmt(d.vix)}</span>`],
     ["Strong buys", d.strong, `<span class="muted">of ${d.rows.length} strikes</span>`],
-    ["Data", live ? "Live" : "Modelled", `<span class="muted">${live ? FEED_TXT[d.feed] || "broker" : "Black-Scholes"} · as at ${d.as_of}</span>`],
+    ["Data", live ? (d.tm ? "Real prices" : "Live") : "Modelled", `<span class="muted">${live ? FEED_TXT[d.feed] || "broker" : "Black-Scholes"} · as at ${d.as_of}${d.tm ? ` · ${DAY_FMT(d.as_of_day)}` : ""}</span>`],
   ].map(([k, v, s]) => `<div class="k"><small>${k}</small><b>${v}</b>${s}</div>`).join("");
 
   const best = d.rows.find((r) => r.verdict === "STRONG BUY");
@@ -1581,33 +1640,40 @@ function renderIdxOpt() {
       <div class="io-lv"><div><small>Buy near</small><b>₹${fmt(p.entry)}</b></div><div class="sl"><small>Stop-loss (${p.sl_pct}%)</small><b>₹${fmt(p.sl)}</b></div>
         <div class="tg"><small>Target 1</small><b>₹${fmt(p.t1)}</b></div><div class="tg"><small>Target 2</small><b>₹${fmt(p.t2)}</b></div></div>
       <div class="ft">Risk ₹${fmt(p.risk_lot, 0)} per lot for ₹${fmt(p.reward_lot, 0)} at Target 1. Book half at T1, then trail the rest with the premium's Supertrend (₹${fmt(p.trail)}).</div>
+      ${best.outcome ? `<div class="io-what ${ioOc(best.outcome)[0]}"><b>What happened:</b> ${best.outcome.text}${best.outcome.pnl_lot != null ? ` · <b>${ioMoney(best.outcome.pnl_lot)}</b> per lot (${best.outcome.r > 0 ? "+" : ""}${best.outcome.r}R)` : ""}${best.outcome.best_pct != null ? ` · best ${best.outcome.best_pct > 0 ? "+" : ""}${best.outcome.best_pct}% after entry` : ""}</div>` : ""}
     </div>`;
   } else {
     const near = d.rows.find((r) => r.verdict === "BUY");
-    const t = d.as_of >= d.window.last ? `The scanner stops calling new option buys after ${d.window.last}: too little time left for the premium to work.`
+    const t = d.as_of >= "15:10" && d.tm ? "After 15:15 there's no time left to trade the same day: pick an earlier time."
+      : d.as_of >= d.window.last ? `The scanner stops calling new option buys after ${d.window.last}: too little time left for the premium to work.`
       : d.as_of < d.window.first ? `Strong buys start after ${d.window.first}, once the opening range has formed.`
       : d.bias === "WAIT" ? `The ${d.name} trend score is ${d.score > 0 ? "+" : ""}${d.score}. It needs to pass ±${d.threshold} before any call or put becomes a Strong buy.`
-      : "No strike passes every check right now.";
-    $("#ioBest").innerHTML = `<div class="io-none"><b>No Strong buy right now.</b> ${t}${near ? ` Closest: <b>${d.key} ${near.strike} ${near.kind}</b> (score ${near.score}${near.why.length ? `, ${near.why.join(", ")}` : ""}).` : ""}</div>`;
+      : d.tm ? "No strike passed every check then." : "No strike passes every check right now.";
+    $("#ioBest").innerHTML = `<div class="io-none"><b>No Strong buy ${d.tm ? `at ${d.tm.time}` : "right now"}.</b> ${t}${near ? ` Closest: <b>${d.key} ${near.strike} ${near.kind}</b> (score ${near.score}${near.why.length ? `, ${near.why.join(", ")}` : ""}).` : ""}</div>`;
   }
 
   const rows = d.rows.filter((r) => io.filter === "all" || (io.filter === "buy" ? ["STRONG BUY", "BUY"].includes(r.verdict) : r.kind === io.filter));
   const dots = (r) => `<span class="io-dots">${r.checks.map((c) => `<i class="${c.ok === null ? "na" : c.ok ? "y" : ""}" title="${c.name}: ${c.text}"></i>`).join("")}</span>`;
   const sc = (r) => { const c = r.score >= 75 ? "var(--up)" : r.score >= 60 ? "var(--brand-2)" : r.score >= 40 ? "#e6a023" : "var(--down)";
     return `<span class="io-sc"><i style="--w:${r.score}%;--c:${c}"></i>${r.score}</span>`; };
-  const detail = (r) => `<tr class="dt"><td colspan="8">
+  const tmv = !!d.tm, cols = tmv ? 9 : 8;
+  const res = (r) => { const o = r.outcome; if (!o) return ""; const [c, t] = ioOc(o);
+    return `<td><span class="oc ${c}">${t}</span>${o.pnl_lot != null ? `<small class="${o.pnl_lot > 0 ? "up" : o.pnl_lot < 0 ? "down" : "muted"}">${ioMoney(o.pnl_lot)}</small>` : ""}</td>`; };
+  const detail = (r) => `<tr class="dt"><td colspan="${cols}">
+      ${r.outcome ? `<p class="io-what ${ioOc(r.outcome)[0]}"><b>What happened:</b> ${r.outcome.text}${r.outcome.pnl_lot != null ? ` · ${ioMoney(r.outcome.pnl_lot)} per lot (${r.outcome.pnl_pct > 0 ? "+" : ""}${r.outcome.pnl_pct}% on the premium, ${r.outcome.r > 0 ? "+" : ""}${r.outcome.r}R) · best ${r.outcome.best_pct > 0 ? "+" : ""}${r.outcome.best_pct}% after entry` : ""}</p>` : ""}
       ${r.why.length ? `<p class="io-why">Not a Strong buy: ${r.why.join("; ")}.</p>` : ""}
       <ul class="io-chk">${r.checks.map((c) => `<li><span class="${c.ok === null ? "na" : c.ok ? "y" : "no"}">${c.ok === null ? "–" : c.ok ? "✓" : "✗"}</span><b>${c.name} <span class="muted">${c.got}/${c.pts}</span></b><span>${c.text}</span></li>`).join("")}</ul>
       <div class="io-plan">${r.symbol} · buy near ₹${fmt(r.plan.entry)} · SL ₹${fmt(r.plan.sl)} (${r.plan.sl_pct}%) · T1 ₹${fmt(r.plan.t1)} · T2 ₹${fmt(r.plan.t2)} · risk ₹${fmt(r.plan.risk_lot, 0)}/lot${r.volume != null ? ` · volume today ${fmtVol(r.volume)}` : ""}${r.thin ? " · thin" : ""}</div>
     </td></tr>`;
-  $("#ioList").innerHTML = rows.length ? `<table><thead><tr><th>Strike</th><th class="n">Premium</th><th class="n hp">Chg</th><th>Score</th><th class="hp">Checks</th><th>Verdict</th><th class="hp">Stop → Target</th><th class="n hp">Risk / lot</th></tr></thead><tbody>` +
+  $("#ioList").innerHTML = rows.length ? `<table><thead><tr><th>Strike</th><th class="n">Premium</th><th class="n hp">Chg</th><th class="${tmv ? "hs" : ""}">Score</th><th class="hp">Checks</th><th>Verdict</th><th class="hp">Stop → Target</th><th class="n hp">Risk / lot</th>${tmv ? "<th>Result</th>" : ""}</tr></thead><tbody>` +
     rows.map((r) => `<tr class="r ${r.verdict === "STRONG BUY" ? "top" : ""}" data-s="${r.symbol}">
       <td><span class="st">${ioSym(d, r)}</span><span class="mn">${r.moneyness}</span></td>
-      <td class="n">₹${fmt(r.ltp)}</td><td class="n hp ${cls(r.chg)}">${pct(r.chg)}</td><td>${sc(r)}</td><td class="hp">${dots(r)}</td><td>${ioVd(r.verdict)}</td>
-      <td class="hp"><span class="down">₹${fmt(r.plan.sl)}</span> → <span class="up">₹${fmt(r.plan.t1)}</span></td><td class="n hp">₹${fmt(r.plan.risk_lot, 0)}</td></tr>${io.open === r.symbol ? detail(r) : ""}`).join("") + "</tbody></table>"
+      <td class="n">₹${fmt(r.ltp)}</td><td class="n hp ${cls(r.chg)}">${pct(r.chg)}</td><td class="${tmv ? "hs" : ""}">${sc(r)}</td><td class="hp">${dots(r)}</td><td>${ioVd(r.verdict)}</td>
+      <td class="hp"><span class="down">₹${fmt(r.plan.sl)}</span> → <span class="up">₹${fmt(r.plan.t1)}</span></td><td class="n hp">₹${fmt(r.plan.risk_lot, 0)}</td>${tmv ? res(r) : ""}</tr>${io.open === r.symbol ? detail(r) : ""}`).join("") + "</tbody></table>"
     : `<div class="io-none" style="margin:14px">No strikes match this filter.</div>`;
 
-  $("#ioNote").innerHTML = `${live ? `Live premiums and 5-min candles from ${FEED_TXT[d.feed] || "your broker"}.` : "<b>Modelled premiums</b> (Black-Scholes from the index, India VIX as volatility): the VWAP and volume checks need live data, and the premium only echoes the index."}
+  renderIoRes(d);
+  $("#ioNote").innerHTML = `${d.tm ? `Time machine: the scan uses only candles finished by ${d.tm.time}; <b>Result</b> follows each plan on the rest of that day (half booked at Target 1 with the stop moved to entry, the rest at Target 2, the stop or the 15:15 close; a candle touching both stop and target counts as the stop). ${live ? `Real option candles from ${FEED_TXT[d.feed] || "the broker"} for ${d.live_rows} of ${d.rows.length} strikes.` : "Expired weekly contracts aren't kept by the broker, so this day uses <b>modelled</b> premiums (Black-Scholes from the index)."} ` : ""}${live ? `Live premiums and 5-min candles from ${FEED_TXT[d.feed] || "your broker"}.` : "<b>Modelled premiums</b> (Black-Scholes from the index, India VIX as volatility): the VWAP and volume checks need live data, and the premium only echoes the index."}
     Strong buy = score 75+, index trend agreeing (±${d.threshold}), the premium's Supertrend green, between ${d.window.first} and ${d.window.last}, not stretched above its Supertrend and enough volume.
     Tap a row for its checks. These rules aren't backtested on real option prices: check the premium in your broker before you trade.`;
 }
@@ -2197,6 +2263,7 @@ async function init() {
   const p = new URLSearchParams(location.search);
   setMode(["swing", "reversal", "magic", "smc", "chart", "options", "idxopt"].includes(p.get("mode")) ? p.get("mode") : "intraday");
   if (state.mode === "idxopt" && p.get("index")) io.key = p.get("index").toUpperCase();
+  if (state.mode === "idxopt" && p.get("at") && p.get("date")) io.tm = { date: p.get("date"), time: p.get("at") };
   if (state.mode === "chart") ctInit(p);
   if (state.mode === "options" && p.get("at") && p.get("date")) os_.tm = { date: p.get("date"), time: p.get("at") };
   if (state.mode === "intraday" && p.get("at")) state.replay = { date: p.get("date") || "", time: p.get("at") };

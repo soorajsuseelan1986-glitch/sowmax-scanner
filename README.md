@@ -440,6 +440,24 @@ side to find the contracts, plus one candle call per strike; each strike's price
 These rules are **not backtested** on real option prices (Groww doesn't keep expired weekly contracts): check
 the premium in your broker before you trade. Link straight to it: `/?mode=idxopt&index=BANKNIFTY`.
 
+### Index Intraday time machine (backdated scans and results)
+The **⏱ Time machine** bar on the tab scans the option strikes **as they stood at a past time** (any 5-min slot from
+9:30 to 15:10, on the last ~20 trading days; today only up to now) and shows **whether each trade succeeded or failed**.
+Quick buttons 09:30 … 14:00; **● Live** goes back to the live scan. Link: `/?mode=idxopt&date=2026-12-18&at=10:30`.
+
+- The scan uses only candles **finished by** the chosen time (index, India VIX and each option), so it's what you'd
+  have seen then: same checks, verdicts, Strong buy card and SL / T1 / T2.
+- **Result** follows each plan on the rest of that day: book half at Target 1 and move the stop to entry, then the
+  rest at Target 2, the break-even stop or the **15:15 close**. A candle touching both the stop and a target counts as
+  the stop. Shown per strike (✓ Target 1 / ✓ Target 2 / ✗ Stop / Closed ±%) with ₹ per lot and R; tap a row for
+  "What happened" (times, % on the premium, best move after entry).
+- **Result summary**: Strong buys and all buys (Strong + Buy) that time: won / lost, targets / stops, total ₹ per lot
+  and R. Strikes of one side move together, so treat it as one trade seen across strikes, not separate trades.
+- **Real vs modelled:** days whose weekly contracts are still listed (from the last expiry onwards) use **real option
+  candles** from Groww. Earlier days are marked **· modelled** in the day list: Groww drops expired contracts, so
+  premiums come from Black-Scholes on the index candles (no VWAP / volume checks).
+- Results are cached 10 minutes (1 minute for today). Data: `/api/idxopt?key=NIFTY&date=2026-12-18&time=10:30`.
+
 ## Chart viewer (any index or stock)
 The **Chart** tab became **Index Intraday**; the chart viewer still works at **`/?mode=chart`** and from every
 "open in a new tab" chart link. It has its own controls, so **Scan now** and **Auto** are hidden there.
