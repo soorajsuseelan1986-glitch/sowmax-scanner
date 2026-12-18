@@ -238,6 +238,42 @@ def intraday_plan(ltp, score, st, st_dir, a, min_stop=None):
     return ltp - side * dist, ltp + side * REWARD_RISK * dist
 
 
+# A+ setup: the filters that turned the intraday signals from losing to winning in a 60-day backtest
+# (Nifty 100, Sep–Dec 2026: every first signal -0.12R a trade; A+ only +0.10R, positive in both halves
+# of the period and for small changes to each threshold). Strongest single filter: trade WITH Nifty.
+NIFTY = "^NSEI"
+APLUS = {"score": 5, "rvol": 1.5, "nifty": 4, "from": "10:00", "to": "13:00"}
+APLUS_TAG = "A+ Setup"
+
+
+def nifty_score(df):
+    """Nifty 50's own score on the same six checks (-6..+6), or None without data."""
+    if df is None or not len(df):
+        return None
+    r = scan_intraday_one("NIFTY", df)
+    return r["score"] if r else None
+
+
+def aplus_check(score, rvol, nifty, at):
+    """The A+ checklist for one signal: [{label, ok, detail}]. A+ = every item ok."""
+    side = 1 if score > 0 else -1 if score < 0 else 0
+    a = APLUS
+    items = [
+        {"label": "Strong signal", "ok": abs(score) >= a["score"],
+         "detail": f"{abs(score)} of 6 checks agree (need {a['score']}+)"},
+        {"label": "Nifty agrees", "ok": bool(side) and nifty is not None and nifty * side >= a["nifty"],
+         "detail": "no Nifty data" if nifty is None else
+                   f"Nifty scores {nifty:+d} (need {'+' if side >= 0 else '−'}{a['nifty']} or {'more' if side >= 0 else 'less'})"},
+        {"label": "Volume", "ok": rvol is not None and rvol >= a["rvol"],
+         "detail": f"{rvol:.2f}× usual (need {a['rvol']}×+)" if rvol is not None else "no volume history"},
+        {"label": "Time of day", "ok": at is not None and a["from"] <= at <= a["to"],
+         "detail": f"{at} (A+ window {a['from']}–{a['to']}; 09:15–10:00 and after 13:00 lost money)"},
+    ]
+    for c in items:
+        c["ok"] = bool(c["ok"])  # plain bool: numpy's doesn't go into JSON
+    return items
+
+
 def _signal_since(df, today, pdh, pdl):
     """When did the current intraday signal start today? The same 6 checks as scan_intraday_one,
     worked out for every 5-min candle of the day at once; then walk back from the latest candle to
@@ -262,7 +298,8 @@ def _signal_since(df, today, pdh, pdl):
             sigs[k - 1] if k > 0 else None, int(score[-1]))
 
 
-def scan_intraday_one(sym, df, min_stop=None):
+def scan_intraday_one(sym, df, min_stop=None, nifty=None):
+    """nifty: Nifty's score at the same candle (nifty_score), for the A+ check."""
     if len(df) < 30:
         return None
     df = df.copy()
@@ -354,7 +391,14 @@ def scan_intraday_one(sym, df, min_stop=None):
     except Exception:
         since = since_bars = before = None
 
+    at = min(df.index[-1] + pd.Timedelta(minutes=5), pd.Timestamp.now(tz=IST)).strftime("%H:%M")  # end of the last candle
+    aplus = aplus_check(score, rvol, nifty, at) if score else []
+    is_aplus = bool(aplus) and all(c["ok"] for c in aplus)
+    if is_aplus:
+        tags.insert(0, APLUS_TAG)
+
     return {
+        "aplus": is_aplus, "aplus_checks": aplus,
         "symbol": sym, "ltp": _r(ltp), "chg": _r((ltp - pdc) / pdc * 100),
         "open": _r(day_open), "high": _r(day_high), "low": _r(day_low), "prev_close": _r(pdc),
         "vwap": _r(vwap), "rsi": _r(last["rsi"], 1), "rvol": _r(rvol),
@@ -615,6 +659,8 @@ def _compute_scan(mode, universe, key):
     period, interval, fn = CONFIG[mode]
     symbols = UNIVERSES[universe]["symbols"]
     tickers = [s + ".NS" for s in symbols]
+    if mode == "intraday":
+        tickers.append(NIFTY)  # for the A+ check: does the market agree?
     t0 = time.time()
     with _lock:
         other = _raw_cache.get((SHARE_DATA.get(mode), universe))
@@ -628,13 +674,19 @@ def _compute_scan(mode, universe, key):
     # suspended, bad feed). Leave it out rather than show old prices as if they were current.
     latest = max((df.index[-1].date() for df in data.values() if df is not None and len(df)), default=None)
     results, failed, outdated = [], [], []
+    extra = {}
+    if mode == "intraday":
+        try:
+            extra["nifty"] = nifty_score(data.get(NIFTY))
+        except Exception as e:  # no A+ flags then, but the scan still works
+            print("nifty score failed:", e)
     for s, t in zip(symbols, tickers):
         df = data.get(t)
         if df is not None and len(df) and df.index[-1].date() < latest:
             outdated.append(f"{s} (last {df.index[-1].strftime('%d %b')})")
             continue
         try:
-            r = fn(s, df) if df is not None else None
+            r = fn(s, df, **extra) if df is not None else None
         except Exception as e:  # keep the scan alive if one symbol misbehaves
             print(f"[{mode}] {s}: {e}")
             r = None
@@ -667,6 +719,7 @@ def _compute_scan(mode, universe, key):
         "market": {"status": status, "label": label},
         "indices": get_indices(),
         "results": results, "failed": failed, "outdated": outdated,
+        "nifty_score": extra.get("nifty"), "aplus_rules": APLUS if mode == "intraday" else None,
         # swing signals use today's unfinished daily candle while the market is open
         "provisional": mode in ("swing", "reversal") and status == "open",
     }

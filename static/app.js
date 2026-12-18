@@ -23,7 +23,7 @@ const fmt = (v, d = 2) => (v == null ? "—" : Number(v).toLocaleString("en-IN",
 const pct = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
 const cls = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
 const sigCls = { "Strong Buy": "sb", Buy: "b", Neutral: "n", Sell: "s", "Strong Sell": "ss" };
-const tagCls = (t) => (/^(Strong|Good) fundamentals/.test(t) ? "bu" : /^(Weak|Poor) fundamentals/.test(t) ? "be" : BULL_TAGS.test(t) ? "bu" : BEAR_TAGS.test(t) ? "be" : "");
+const tagCls = (t) => (t === "A+ Setup" ? "ap" : /^(Strong|Good) fundamentals/.test(t) ? "bu" : /^(Weak|Poor) fundamentals/.test(t) ? "be" : BULL_TAGS.test(t) ? "bu" : BEAR_TAGS.test(t) ? "be" : "");
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const initials = (s) => s.replace(/[^A-Z&]/g, "").slice(0, 2);
 const avatar = (s, extra = "") => `<span class="avatar ${extra}" style="--h:${hue(s)}">${initials(s)}</span>`;
@@ -42,7 +42,8 @@ function symCell(x) {
     : state.mode === "smc" ? `${x.bias} structure`
     : state.mode === "reversal" ? (x.stage ? `Reversal · ${x.stage.toLowerCase()}` : `${x.trend} trend`)
     : `${x.trend} trend`;
-  return `<div class="symcell">${avatar(x.symbol)}<div><b>${x.symbol}</b><small>${sub}</small></div></div>`;
+  const ap = x.aplus ? ` <span class="aplus" title="A+ setup: strong signal, Nifty agrees, high volume, 10:00–13:00. Best-tested intraday trades.">A+</span>` : "";
+  return `<div class="symcell">${avatar(x.symbol)}<div><b>${x.symbol}</b>${ap}<small>${sub}</small></div></div>`;
 }
 function rsiCell(x) {
   if (x.rsi == null) return "—";
@@ -582,6 +583,10 @@ function renderBacktest(d) {
     <div class="bt-verdict ${good ? "up" : "down"}">${good
       ? `These rules <b>made money</b>: ${R(o.exp)} per trade on average after costs.`
       : `These rules <b>lost money</b>: ${R(o.exp)} per trade on average after costs. Don't trade every signal; use the tables below to see what works.`}</div>
+    ${(() => { const a = d.aplus, ru = d.aplus_rules; if (!ru) return ""; return `<div class="bt-aplus"><span class="aplus">A+</span> <b>A+ setups only</b>${a
+      ? `: <b>${a.n}</b> trades, win rate <b>${a.win_rate}%</b>, <b class="${cls(a.exp)}">${R(a.exp)}</b> a trade, total <b class="${cls(a.total)}">${a.total > 0 ? "+" : ""}${a.total}R</b>, profit factor <b>${a.pf ?? "—"}</b>.`
+      : ": no A+ trades in this period."}
+      <span class="muted">A+ = ${ru.score}+ of 6 checks, Nifty scoring ${ru.nifty}+ the same way, volume ${ru.rvol}×+ usual, entry ${ru.from}–${ru.to}.</span></div>`; })()}
     <div class="tm-stats bt-stats">
       <div class="tm-s"><b>${o.n}</b><span>Trades (first signal per stock per day)</span></div>
       <div class="tm-s"><b>${o.win_rate}%</b><span>Win rate (need &gt; 33% at 1:${d.reward_risk})</span></div>
@@ -604,7 +609,7 @@ function renderBacktest(d) {
     </div>
     <details class="bt-recent"><summary>Latest ${d.recent.length} trades</summary>
       <table><thead><tr><th>Day</th><th>Time</th><th>Stock</th><th>Signal</th><th class="n">Entry</th><th class="n">Stop %</th><th>Result</th><th class="n">Exit</th><th class="n">R</th></tr></thead>
-      <tbody>${d.recent.map((t) => `<tr><td>${DAY_FMT(t.day)}</td><td>${t.time}</td><td><b>${t.symbol}</b></td><td>${t.signal}</td><td class="n">${fmt(t.entry)}</td><td class="n">${t.risk_pct}%</td>
+      <tbody>${d.recent.map((t) => `<tr><td>${DAY_FMT(t.day)}</td><td>${t.time}</td><td><b>${t.symbol}</b>${t.aplus ? ` <span class="aplus">A+</span>` : ""}</td><td>${t.signal}</td><td class="n">${fmt(t.entry)}</td><td class="n">${t.risk_pct}%</td>
         <td><span class="oc ${t.status}">${{ target: "✓ Target", stop: "✕ Stop", closed: "■ 15:15" }[t.status]}</span> <small class="muted">${t.at}</small></td><td class="n">${fmt(t.exit)}</td><td class="n"><b class="${cls(t.R)}">${R(t.R)}</b></td></tr>`).join("")}</tbody></table></details>
     <p class="tm-note">Past results on ${d.days} days don't guarantee future ones; a month is a small sample. Run in ${d.elapsed}s.</p>`;
   $("#bt").hidden = false;
@@ -695,6 +700,7 @@ function filtered() {
     .filter((x) => [...state.tags].every((t) => x.tags.includes(t)))
     .filter((x) => !state.data.replay || state.oc === "all" || (x.outcome && (state.oc === "open" ? ["open", "closed"].includes(x.outcome.status) : x.outcome.status === state.oc)))
     .sort((a, b) => {
+      if (state.sort.key === "score" && !!a.aplus !== !!b.aplus) return a.aplus ? -1 : 1;  // A+ setups first
       const va = val(a), vb = val(b);
       if (va == null) return 1; if (vb == null) return -1;
       if (typeof va === "string") return state.sort.dir * va.localeCompare(vb);
@@ -743,6 +749,12 @@ function openDrawer(sym) {
     return `<li><span class="ic ${k}">${c.v > 0 ? "▲" : c.v < 0 ? "▼" : "–"}</span><span class="l">${c.label}</span>
       <span class="vv ${c.v > 0 ? "up" : c.v < 0 ? "down" : "muted"}">${c.v > 0 ? "Bullish" : c.v < 0 ? "Bearish" : "Neutral"}</span><span class="dt">${c.detail}</span></li>`;
   }).join("");
+  const apc = x.aplus_checks || [];
+  $("#dAplus").hidden = !apc.length;
+  $("#dAplus").innerHTML = apc.length ? `<h4 class="ap-h">${x.aplus ? `<span class="aplus">A+</span> A+ setup` : `Not an A+ setup <span class="muted">· ${apc.filter((c) => c.ok).length} of ${apc.length}</span>`}</h4>
+    <ul class="checks">${apc.map((c) => `<li><span class="ic ${c.ok ? "u" : "d"}">${c.ok ? "✓" : "✕"}</span><span class="l">${c.label}</span>
+      <span class="vv ${c.ok ? "up" : "muted"}">${c.ok ? "Yes" : "No"}</span><span class="dt">${c.detail}</span></li>`).join("")}</ul>
+    <p class="note">A+ signals made +0.10R a trade in a 60-day backtest, against −0.12R for every signal. Check the Backtest for how they're doing lately.</p>` : "";
   const side = x.score > 0 ? "Long" : x.score < 0 ? "Short" : null;
   const risk = x.sl != null ? Math.abs(x.entry - x.sl) : 0;
   $("#dPlan").innerHTML = side

@@ -48,7 +48,7 @@ def _candles(universe):
         hit = _raw.get(universe)
     if hit and time.time() - hit[0] < CACHE_TTL:
         return hit[1]
-    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"][:MAX_STOCKS]]
+    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"][:MAX_STOCKS]] + [scanner.NIFTY]
     data = scanner.tracked_download(key, tickers, "1mo", "5m")
     with _lock:
         _raw[universe] = (time.time(), data)
@@ -128,6 +128,17 @@ def candidates(universe):
         if key in scanner._progress:
             scanner._progress[key].update(phase="backtest", done=0, total=len(syms), started=time.time())
     out, days_seen = [], set()
+    nf, nifty = data.get(scanner.NIFTY), {}  # (day, slot) -> Nifty's score then, for the A+ check
+
+    def nifty_at(day, slot, cutoff):
+        if (day, slot) not in nifty:
+            try:
+                seen = nf[(nf.index.date <= day) & (nf.index + BAR <= cutoff)] if nf is not None else None
+                nifty[(day, slot)] = scanner.nifty_score(seen) if seen is not None and len(seen) and seen.index[-1].date() == day else None
+            except Exception:
+                nifty[(day, slot)] = None
+        return nifty[(day, slot)]
+
     for i, sym in enumerate(syms):
         df = data.get(sym + ".NS")
         if df is not None and len(df):
@@ -151,7 +162,7 @@ def candidates(universe):
                     if after.empty:
                         continue
                     try:
-                        r = scan_intraday_one(sym, seen, min_stop=0)  # raw stop; widths are applied later
+                        r = scan_intraday_one(sym, seen, min_stop=0, nifty=nifty_at(day, slot, cutoff))  # raw stop; widths are applied later
                     except Exception as e:
                         print(f"[backtest] {sym} {day} {slot}: {e}")
                         continue
@@ -159,7 +170,7 @@ def candidates(universe):
                         continue
                     days_seen.add(day)
                     out.append({
-                        "sym": sym, "day": day, "slot": slot, "signal": r["signal"], "tags": r["tags"],
+                        "sym": sym, "day": day, "slot": slot, "signal": r["signal"], "tags": r["tags"], "aplus": r["aplus"],
                         "side": 1 if r["score"] > 0 else -1, "entry": r["ltp"], "raw": abs(r["ltp"] - r["sl"]),
                         "hi": after["High"].values, "lo": after["Low"].values, "close": after["Close"].values,
                         "times": [(t + BAR).strftime("%H:%M") for t in after.index],
@@ -274,6 +285,9 @@ def run(universe="nifty50", cost=None):
         "slots": SLOTS, "square_off": "%02d:%02d" % SQUARE_OFF, "cost_pct": cost, "min_stop": cur,
         "reward_risk": scanner.REWARD_RISK,
         "overall": _stats(trades),
+        # only A+ setups: the first A+ signal per stock per day (see scanner.APLUS)
+        "aplus": _stats(_trades(_first_per_day(cands, lambda c: c["aplus"]), cur, cost)),
+        "aplus_rules": scanner.APLUS,
         "by_signal": [{"name": k, **s} for k, s in ((k, _stats(v)) for k, v in sig_rows) if s],
         "by_side": group("side", by(lambda t: "Long (buy)" if t["side"] > 0 else "Short (sell)", ["Long (buy)", "Short (sell)"])),
         # per time window: the first signal per stock per day INSIDE that window (if you only traded then)
@@ -287,7 +301,7 @@ def run(universe="nifty50", cost=None):
         "daily": daily,
         "recent": [{"symbol": t["sym"], "day": t["day"].isoformat(), "time": t["slot"], "signal": t["signal"],
                     "entry": _r(t["entry"]), "exit": _r(t["exit"]), "status": t["status"], "at": t["at"],
-                    "risk_pct": _r(t["risk_pct"]), "R": _r(t["R"])} for t in recent],
+                    "risk_pct": _r(t["risk_pct"]), "R": _r(t["R"]), "aplus": t["aplus"]} for t in recent],
         "elapsed": scanner._last_elapsed.get(("backtest", universe), round(time.time() - t0, 1)),
         "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
     }

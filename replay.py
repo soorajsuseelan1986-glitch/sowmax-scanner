@@ -40,7 +40,7 @@ def _candles(universe):
         hit = _raw_cache.get(key)
     if hit and time.time() - hit[0] < 90:
         return hit[1]
-    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]]
+    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]] + [scanner.NIFTY]
     try:
         data = scanner.tracked_download(key, tickers, "5d", "5m")  # shows in the "scanning…" pop-up
     finally:
@@ -110,6 +110,12 @@ def replay(universe="nifty50", day=None, at="09:20"):
     live_day = day == now.date() and scanner.market_status()[0] == "open"
     future = cutoff > now
 
+    nf = data.get(scanner.NIFTY)
+    try:  # Nifty's score at the same time, for the A+ check
+        nifty = scanner.nifty_score(nf[(nf.index.date <= day) & (nf.index + BAR <= cutoff)]) if nf is not None else None
+    except Exception as e:
+        print("[replay] nifty score failed:", e)
+        nifty = None
     results, failed = [], []
     for sym in UNIVERSES[universe]["symbols"]:
         df = data.get(sym + ".NS")
@@ -121,7 +127,7 @@ def replay(universe="nifty50", day=None, at="09:20"):
         if seen.empty or seen.index[-1].date() != day:
             continue  # no candle of that day yet at that time
         try:
-            r = scan_intraday_one(sym, seen)
+            r = scan_intraday_one(sym, seen, nifty=nifty)
         except Exception as e:
             print(f"[replay] {sym}: {e}")
             r = None
