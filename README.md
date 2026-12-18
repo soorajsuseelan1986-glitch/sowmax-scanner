@@ -1,11 +1,13 @@
 # Sowmax Scanner
 
 A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
-**SMC (Smart Money Concepts)** setups, plus a **Magic Indicator** that suggests NIFTY / BANK NIFTY / SENSEX
-option trades, and an **Options Strategy** tab that builds a NIFTY spread / condor with risk-reward from the market
-view and lets you **paper trade** it. Tabs: **Intraday · Swing · SMC · Chart · Magic Indicator · Options Strategy**.
-The Intraday and Options Strategy tabs each have a **Time machine**: replay the scan or the plan at any time of day
-and see whether it hit its target or stop.
+**SMC (Smart Money Concepts)** setups, plus **Index Intraday**, which scans NIFTY / BANK NIFTY / SENSEX option
+strikes and says which one is a **Strong buy**, a **Magic Indicator** that suggests one index option trade, and an
+**Options Strategy** tab that builds a NIFTY spread / condor with risk-reward from the market view and lets you
+**paper trade** it. Tabs: **Intraday · Swing · SMC · Index Intraday · Magic Indicator · Options Strategy**
+(the chart viewer is still at `/?mode=chart`). The Intraday tab also shows a live 5-min **market chart** of the index.
+The Intraday, Index Intraday and Options Strategy tabs each have a **Time machine**: replay the scan or the plan at
+any time of day and see whether it hit its target or stop.
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
 - **Code:** https://github.com/soorajsuseelan1986-glitch/sowmax-scanner
@@ -457,6 +459,11 @@ Quick buttons 09:30 … 14:00; **● Live** goes back to the live scan. Link: `/
   candles** from Groww. Earlier days are marked **· modelled** in the day list: Groww drops expired contracts, so
   premiums come from Black-Scholes on the index candles (no VWAP / volume checks).
 - Results are cached 10 minutes (1 minute for today). Data: `/api/idxopt?key=NIFTY&date=2026-12-18&time=10:30`.
+- **Example (real Groww prices):** Wed 16 Dec at 11:00, NIFTY 25,774 (−0.64%), trend −74 → 6 put strikes were
+  **Strong buy**. All 6 hit Target 1 (25650 PE and 25600 PE also Target 2): +₹17,178 per lot over the 6 strikes.
+  The top pick, 25800 PE at ₹182.65 (SL ₹155.22, T1 ₹223.79), hit T1 at 12:15 for +₹2,699 per lot (+1.5R).
+  On Thu 17 Dec at 10:30 the puts only rated **Watch**, and every one would have been stopped out by 10:40.
+  A few days prove nothing: check many days and times before trusting the Strong buy rules.
 
 ## Chart viewer (any index or stock)
 The **Chart** tab became **Index Intraday**; the chart viewer still works at **`/?mode=chart`** and from every
@@ -498,6 +505,13 @@ Open the **Magic Indicator** tab, then click NIFTY, BANK NIFTY or SENSEX.
 - the option chart uses real candles
 
 Labels show **live LTP** / **live premiums from Groww**.
+
+**Premiums come from the contract itself, not only the option chain.** The Buy price is the picked strike's own
+latest 5-min candle, so it always matches the option chart. Groww's option chain can lag (on 18 Dec after the close
+it still priced NIFTY at 25,728 against a 25,808 close: 25800 CE showed ₹93.05 while it traded at ₹120.35). When the
+chain's own index price is more than 0.15% from the live index, every strike in the ladder is priced from its own
+candle too, and the ladder note says *"Groww's option chain is lagging: premiums from each contract's latest 5-min
+candle"*.
 
 **With Yahoo only**, premiums are *modelled* (Black-Scholes with India VIX as IV), and expiry and lot size
 come from fixed rules in `magic.py` (`INDICES`). Holidays aren't handled. Type your broker's LTP into
@@ -610,6 +624,9 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
 - Symbols the chart viewer knows: `/api/symbols`
 - Index Intraday (option scanner): `/?mode=idxopt&index=NIFTY` (data: `/api/idxopt?key=NIFTY`, add `&force=1` to skip the 45 s cache)
+- Index Intraday time machine: `/?mode=idxopt&date=2026-12-16&at=11:00` (data: `/api/idxopt?key=NIFTY&date=2026-12-16&time=11:00`)
+- Groww's raw option chain next to the contract list (login needed): `/api/debug/chain/NIFTY?spot=25800`. Compare its
+  `underlying_ltp` with live NIFTY to see whether the chain is lagging.
 - Magic Indicator: `/?mode=magic&index=NIFTY`
 - Options Strategy: `/?mode=options` (data: `/api/strategy`; paper-trade prices: POST `/api/strategy/value`)
 - Options Strategy time machine: `/?mode=options&date=2026-12-10&at=09:30` (data: `/api/strategy?date=2026-12-10&time=09:30`)
@@ -726,6 +743,12 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Options Strategy: premiums differ from my broker | Without Groww they are estimates (Black-Scholes with India VIX). Connect Groww for live premiums. |
 | Options Strategy: premiums changed while the market was closed | Fixed: time to expiry now counts trading sessions only, so estimates stay put overnight and at weekends. Hard-refresh (Cmd + Shift + R) if you still see it. |
 | Options time machine: "Not enough NIFTY candles for that day and time" | Pick one of the listed days (the last 4 trading days) and a time from 09:20 on. Weekends and holidays have no candles. |
+| Index Intraday: "No Strong buy right now" all afternoon | By design: no new Strong buys after 14:30 (too little time for the premium to work) or before 9:30. The closest strike and why it missed are shown. |
+| Index Intraday: the Data card says "Modelled" | Groww isn't connected (check `/api/feed`). Modelled premiums skip the VWAP and volume checks and only echo the index. |
+| Index Intraday time machine: a day says "· modelled" | Groww drops weekly contracts once they expire, so days before the last expiry have no real option candles; premiums are Black-Scholes from the index candles. |
+| Index Intraday time machine: "No NIFTY candles finished by …" | Pick a time from 9:30 on, on one of the listed days. Today only offers times that have passed. |
+| Index Intraday time machine: slow the first time | A backdated scan fetches 5-min candles for 18 contracts (6–8 s on Render); the same day and time are then cached for 10 minutes. |
+| Magic / Options Strategy: premium differs from the option chart or the broker | Groww's option chain can lag (seen ~80 NIFTY points behind after the close). The app now prices from each contract's own latest candle when the chain's index price is more than 0.15% off. Check the raw chain at `/api/debug/chain/NIFTY`. |
 | Options time machine: premiums differ from what the broker showed then | Past premiums are modelled (Black-Scholes, India VIX at that time), not the real option prices. Treat the result as a guide. |
 | Paper trades are missing | They're saved in the browser you used (phone and laptop keep separate lists). Clearing site data or private / incognito windows also remove them. |
 | A paper trade closed well past its stop or target | Target and stop are checked only when the page refreshes. Keep the tab open with **Auto** on to check every 2 minutes. |
