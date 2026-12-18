@@ -40,8 +40,13 @@ The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml
   To avoid this, ping `https://sowmax-scanner.onrender.com/login` every 10 min during market hours
   (free, e.g. cron-job.org, time zone Asia/Kolkata), or upgrade to Render **Starter** ($7/month, never sleeps,
   more memory).
-- On start-up the server warms its caches (intraday scan, Magic summary, swing scan) in the background.
+- On start-up the server warms its caches in the background: Intraday Nifty 50, Intraday Nifty 100, the Magic
+  summary and Swing Nifty 50. Anything you open meanwhile goes first (see "How Groww data is handled").
   Set `WARM_UP=0` to turn this off.
+- **Faster Groww data:** the service is most likely in Render's default US region (Oregon), so each Groww call
+  crosses to India and back. A service in Render's **Singapore** region should cut that a lot. A service's region
+  can't be changed: create a new web service in Singapore from the same repo, copy the Environment settings across,
+  and point your bookmarks at its address.
 
 ### Settings (Render → Environment)
 | Variable | Needed | What it is |
@@ -58,6 +63,8 @@ The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml
 | `ANTHROPIC_API_KEY` | optional | Turns on the AI write-up in the Options Strategy tab (key from console.anthropic.com; billed per use) |
 | `STRATEGY_AI_MODEL` | optional | Claude model for that write-up (default `claude-opus-5-5`) |
 | `YF_WORKERS` | optional | How many stocks are fetched from Yahoo at the same time (default `24`). Lower it (e.g. `8`) if Yahoo starts refusing requests |
+| `GROWW_WORKERS` | optional | How many Groww calls run at the same time (default `12`; still about 8 a second). Lower it (e.g. `8`) if stocks show as failed on Groww |
+| `WARM_UP` | optional | `0` turns off the cache warm-up after a restart (default `1`) |
 
 Never put these values in the code: the GitHub repo is public. After changing them, click **Save, rebuild, and deploy**.
 
@@ -119,6 +126,7 @@ The app uses **Groww** when it's connected and falls back to **Yahoo Finance** i
 | Daily login | **Automatic** (TOTP) | None |
 | Option premiums | **Live** | Modelled (Black-Scholes) |
 | Nifty 50 scan | ~7 s | ~3–5 s |
+| Nifty 100 scan, fresh download (Render) | ~27–29 s, all 100 stocks (was 49–83 s) | — |
 | Nifty 500 scan | ~1 min (estimate) | ~10–15 s (was ~80 s) |
 | Notes | History from 2020 | Delayed; may block cloud servers |
 
@@ -148,7 +156,12 @@ Ignore Groww's "static IP" note: that's only for placing orders, and this app on
 - **Cleaning:** Groww also sends **pre-open (09:00–09:15)** candles, often with an empty *open*, and flat
   **post-close** candles after 15:30. The app keeps only the regular 09:15–15:30 session and fills any missing
   open/high/low from the close, so charts and the opening-range checks aren't distorted.
-- **Speed:** up to 8 requests at once, about 8 per second (under Groww's limits). A Nifty 50 scan takes about 7 s.
+- **Speed:** each candle call takes ~2 s from the Render server (US) to Groww (India), mostly waiting on the
+  network. So up to **12 calls run at once** (`GROWW_WORKERS`), still at most about 8 a second (0.12 s apart), over
+  one shared connection pool. A fresh Nifty 100 download takes about 27–29 s on Render (measured 18 Dec 2026, all
+  100 stocks; it was 49–83 s with 8 at once). 16 at once was faster (~23 s) but Groww refused ~12% of calls.
+- **Refused calls:** when Groww says it's busy (429/503) the call waits 1, 2, then 3 s and tries again; stocks that
+  still fail get a second, gentler pass (4 at once) before the scan gives up on them.
 - **Shared candles:** each stock's candles are kept briefly (60 s for 5-min, 15 min for daily) and shared by every
   list and screen: Nifty 100 only downloads the 50 stocks Nifty 50 didn't, the time machine reuses the scan's, and
   two requests for the same stock at once share one download. **Scan now** always fetches new candles; the Magic
@@ -653,6 +666,8 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo (only works when the update changed the CSS; `app.js` and the pages need a login). For other updates, check that the newest commit shows **Deployed** in Render's Events tab or on GitHub (repo page → Deployments). |
 | Scans got slower, or many stocks show as failed (Yahoo) | Yahoo may be limiting how many requests come in at once. Set `YF_WORKERS=8` on Render (Environment) and redeploy. |
 | Intraday shows no A+ setups | Normal much of the day: A+ needs 10:00 – 13:00, Nifty scoring ±4 or more the same way, 1.5× volume and price within 2 ATR of VWAP. Open a stock's drawer to see which A+ checks it misses. |
+| Many stocks show as failed (Groww) | Groww is refusing calls. The app already retries them; if it keeps happening set `GROWW_WORKERS=8` on Render (Environment) and redeploy. |
+| Scan now on Nifty 100 / 500 takes ~30 s or more (Groww) | Each stock is one Groww call of ~2 s from Render's US server. Normal screens don't wait for it (they show the last result and refresh in the background). For much faster calls, run the service in Render's Singapore region (see Deploy). |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
 | Time machine: a later time today isn't in the list | During market hours today only lists times that have passed (up to the latest finished 5-min candle). It grows by itself with auto-refresh, or press Scan now. |
