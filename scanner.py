@@ -245,6 +245,7 @@ def intraday_plan(ltp, score, st, st_dir, a, min_stop=None):
 NIFTY = "^NSEI"
 APLUS = {"score": 5, "rvol": 1.5, "nifty": 4, "from": "10:00", "to": "13:00", "vwap_atr": 2.0, "rr": 1.5}
 APLUS_TAG = "A+ Setup"
+RVOL_DAYS = 4  # relative volume compares with this many previous days
 
 
 def nifty_score(df):
@@ -336,9 +337,11 @@ def scan_intraday_one(sym, df, min_stop=None, nifty=None):
     orb = td.iloc[:3]  # first 15 minutes
     orh, orl = orb["High"].max(), orb["Low"].min()
 
-    # relative volume: today's cumulative volume vs avg of prior days up to the same bar count
+    # relative volume: today's cumulative volume vs avg of the RVOL_DAYS days before, up to the same bar count.
+    # Fixed at 4 whatever the feed sends (Yahoo "5d" = 5 trading days, Groww = 10 calendar days, ~8 trading
+    # days): the A+ rules were tested against 4, and more days let one heavy day hide a real surge.
     n = len(td)
-    prior = [df[df["date"] == d]["Volume"].iloc[:n].sum() for d in days[:-1]]
+    prior = [df[df["date"] == d]["Volume"].iloc[:n].sum() for d in days[:-1][-RVOL_DAYS:]]
     prior = [p for p in prior if p > 0]
     rvol = td["Volume"].sum() / np.mean(prior) if prior else None
 
