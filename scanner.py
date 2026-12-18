@@ -280,89 +280,118 @@ def aplus_check(score, rvol, nifty, at, ext=None):
     return items
 
 
-def _signal_since(df, today, pdh, pdl):
-    """When did the current intraday signal start today? The same 6 checks as scan_intraday_one,
-    worked out for every 5-min candle of the day at once; then walk back from the latest candle to
-    where the signal last changed. Returns (end time of the first candle of that run "HH:MM",
-    number of candles, the signal before it or None if it held since the open)."""
-    t = df[df["date"] == today]
-    c = t["Close"]
-    tp = (t["High"] + t["Low"] + t["Close"]) / 3
-    vw = ((tp * t["Volume"]).cumsum() / t["Volume"].cumsum().replace(0, np.nan)).fillna(tp)
-    orh = t["High"].iloc[:3].cummax().reindex(t.index).ffill()  # 15-min range (still forming before 09:30)
-    orl = t["Low"].iloc[:3].cummin().reindex(t.index).ffill()
-    sgn = lambda bull, bear: np.where(bull, 1, np.where(bear, -1, 0))
-    score = (sgn(c > vw, c < vw) + sgn(t["ema9"] > t["ema21"], t["ema9"] < t["ema21"])
-             + sgn(t["st_dir"] == 1, t["st_dir"] == -1) + sgn(t["rsi"] > 55, t["rsi"] < 45)
-             + sgn(c > orh, c < orl) + sgn(c > pdh, c < pdl))
-    sigs = [_signal(x, 6) for x in score]
-    k = len(sigs) - 1
-    while k > 0 and sigs[k - 1] == sigs[-1]:
-        k -= 1
-    at = min(t.index[k] + pd.Timedelta(minutes=5), pd.Timestamp.now(tz=IST))  # a candle still forming: "now", not its future end
-    return (at.strftime("%H:%M"), len(sigs) - k,
-            sigs[k - 1] if k > 0 else None, int(score[-1]))
+class IntradayFrame:
+    """Every intraday number for every 5-min candle of the LAST day in some candles, worked out once.
+
+    All of it is causal (a candle's values only use candles up to it), so the row for a candle is exactly
+    what scanning only the candles up to it would give. The time machine and the backtest read any time of
+    the day from one frame instead of re-scanning the stock for every time."""
+
+    def __init__(self, df):
+        self.ok = False
+        if len(df) < 2:
+            return
+        dates = np.asarray(df.index.date)
+        days = sorted(set(dates))
+        if len(days) < 2:
+            return
+        wdays = days[-(RVOL_DAYS + 1):]  # Groww sends ~8 days: use the last 5, like Yahoo and the backtest
+        inw = dates >= wdays[0]
+        offset = int((~inw).sum())  # candles before the window (only for the 30-candle minimum)
+        w = df[inw]
+        wd = dates[inw]
+        close = w["Close"]
+        e9, e21 = ema(close, 9).values, ema(close, 21).values
+        rs, a = rsi(close).values, atr(w).values
+        st, sd = supertrend(w, 10, 3)
+        st, sd = st.values, sd.values
+        e = e9 - e21
+        idx = np.arange(len(w))
+        e0 = e[np.maximum(idx - 5, 0)]  # EMA gap 5 candles back (or the first candle)
+        sd_ser = pd.Series(sd)
+        flip = (sd_ser.rolling(6, min_periods=1).max() != sd_ser.rolling(6, min_periods=1).min()).values
+
+        today, prev = wdays[-1], wdays[-2]
+        tm, pm = wd == today, wd == prev
+        t = w[tm]
+        o, h, l, c, v = (t[k].values.astype(float) for k in ("Open", "High", "Low", "Close", "Volume"))
+        n = np.arange(1, len(t) + 1)  # candles so far today
+        tp = (h + l + c) / 3
+        cv = np.cumsum(v)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            vw = np.cumsum(tp * v) / np.where(cv == 0, np.nan, cv)
+        vw = np.where(np.isnan(vw), tp, vw)
+        k3 = min(3, len(t))
+        orh = np.concatenate([np.maximum.accumulate(h[:k3]), np.full(len(t) - k3, h[:k3].max())])
+        orl = np.concatenate([np.minimum.accumulate(l[:k3]), np.full(len(t) - k3, l[:k3].min())])
+        pdf = w[pm]
+        pdh, pdl, pdc = pdf["High"].max(), pdf["Low"].min(), pdf["Close"].iloc[-1]
+        # relative volume: today's volume so far vs the average of the RVOL_DAYS days before, up to the same
+        # candle count. Fixed at 4 whatever the feed sends (Yahoo "5d" = 5 trading days, Groww ~8): the A+
+        # rules were tested against 4, and more days let one heavy day hide a real surge.
+        prior = []
+        for d in wdays[:-1][-RVOL_DAYS:]:
+            pc = np.cumsum(w["Volume"].values[wd == d].astype(float))
+            prior.append(pc[np.minimum(n, len(pc)) - 1])
+        if prior:
+            P = np.array(prior)
+            Pm = np.where(P > 0, P, np.nan)
+            cnt = (P > 0).sum(axis=0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                rvol = np.where(cnt > 0, cv / np.nanmean(np.where(cnt > 0, Pm, 1.0), axis=0), np.nan)
+        else:
+            rvol = np.full(len(t), np.nan)
+
+        ti = np.where(tm)[0]  # today's rows inside the window
+        sg = lambda bull, bear: np.where(bull, 1, np.where(bear, -1, 0))
+        self.v = {  # per check: +1 / -1 / 0
+            "VWAP": sg(c > vw, c < vw), "EMA 9/21": sg(e9[ti] > e21[ti], e9[ti] < e21[ti]),
+            "Supertrend": sg(sd[ti] == 1, sd[ti] == -1), "RSI": sg(rs[ti] > 55, rs[ti] < 45),
+            "Opening range": sg(c > orh, c < orl), "Prev day H/L": sg(c > pdh, c < pdl)}
+        self.score = sum(self.v.values())
+        self.sig = [_signal(x, 6) for x in self.score]
+        run = np.zeros(len(t), dtype=int)  # first candle of the current signal's run
+        for i in range(1, len(t)):
+            run[i] = run[i - 1] if self.sig[i] == self.sig[i - 1] else i
+        self.run = run
+        self.index = t.index
+        self.pos = offset + ti + 1  # candles up to here, counting the ones before the window
+        self.o, self.h, self.l, self.c = o, h, l, c
+        self.dhigh, self.dlow = np.maximum.accumulate(h), np.minimum.accumulate(l)
+        self.vw, self.orh, self.orl, self.n, self.rvol = vw, orh, orl, n, rvol
+        self.e9, self.e21, self.rsi, self.atr, self.st, self.sd = e9[ti], e21[ti], rs[ti], a[ti], st[ti], sd[ti]
+        self.e0, self.e, self.flip = e0[ti], e[ti], flip[ti]
+        self.pdh, self.pdl, self.pdc = pdh, pdl, pdc
+        self.today = today
+        self.ok = len(t) > 0
+
+    def row_for(self, cutoff):
+        """Row of the last candle finished by cutoff (a Timestamp), or None if none today yet."""
+        k = int(np.searchsorted(self.index + pd.Timedelta(minutes=5), cutoff, side="right")) - 1
+        return k if k >= 0 else None
 
 
-def scan_intraday_one(sym, df, min_stop=None, nifty=None):
-    """nifty: Nifty's score at the same candle (nifty_score), for the A+ check."""
-    if len(df) < 30:
+def intraday_at(sym, F, i, min_stop=None, nifty=None):
+    """The intraday scan result for candle i of an IntradayFrame (what scan_intraday_one gives for the
+    candles up to it). nifty: Nifty's score at the same candle, for the A+ check."""
+    if F is None or not F.ok or i is None or F.pos[i] < 30:
         return None
-    df = df.copy()
-    df["date"] = df.index.date
-    days = sorted(df["date"].unique())
-    if len(days) < 2:
-        return None
-    if len(days) > RVOL_DAYS + 1:  # Groww sends ~8 days: use the last 5, like Yahoo and the backtest (and half the work)
-        days = days[-(RVOL_DAYS + 1):]
-        df = df[df["date"] >= days[0]]
-    today, prev = days[-1], days[-2]
-    td = df[df["date"] == today]
-    pdf = df[df["date"] == prev]
-    if td.empty:
-        return None
-
-    close = df["Close"]
-    df["ema9"], df["ema21"] = ema(close, 9), ema(close, 21)
-    df["rsi"] = rsi(close)
-    df["atr"] = atr(df)
-    df["st"], df["st_dir"] = supertrend(df, 10, 3)
-
-    tp = (td["High"] + td["Low"] + td["Close"]) / 3
-    cumvol = td["Volume"].cumsum().replace(0, np.nan)
-    vwap_series = (tp * td["Volume"]).cumsum() / cumvol
-    vwap = vwap_series.iloc[-1] if not math.isnan(vwap_series.iloc[-1]) else tp.iloc[-1]
-
-    last = df.iloc[-1]
-    ltp = last["Close"]
-    pdh, pdl, pdc = pdf["High"].max(), pdf["Low"].min(), pdf["Close"].iloc[-1]
-    day_open, day_high, day_low = td["Open"].iloc[0], td["High"].max(), td["Low"].min()
-    orb = td.iloc[:3]  # first 15 minutes
-    orh, orl = orb["High"].max(), orb["Low"].min()
-
-    # relative volume: today's cumulative volume vs avg of the RVOL_DAYS days before, up to the same bar count.
-    # Fixed at 4 whatever the feed sends (Yahoo "5d" = 5 trading days, Groww = 10 calendar days, ~8 trading
-    # days): the A+ rules were tested against 4, and more days let one heavy day hide a real surge.
-    n = len(td)
-    prior = [df[df["date"] == d]["Volume"].iloc[:n].sum() for d in days[:-1][-RVOL_DAYS:]]
-    prior = [p for p in prior if p > 0]
-    rvol = td["Volume"].sum() / np.mean(prior) if prior else None
-
-    checks = []  # (label, +1 / -1 / 0, detail)
-
-    def chk(label, bull, bear, detail):
-        checks.append({"label": label, "v": 1 if bull else (-1 if bear else 0), "detail": detail})
-
-    chk("VWAP", ltp > vwap, ltp < vwap, f"LTP {'above' if ltp > vwap else 'below'} VWAP {vwap:.2f}")
-    chk("EMA 9/21", last["ema9"] > last["ema21"], last["ema9"] < last["ema21"],
-        f"EMA9 {last['ema9']:.2f} vs EMA21 {last['ema21']:.2f}")
-    chk("Supertrend", last["st_dir"] == 1, last["st_dir"] == -1,
-        f"{'Green' if last['st_dir'] == 1 else 'Red'} @ {last['st']:.2f}")
-    chk("RSI", last["rsi"] > 55, last["rsi"] < 45, f"RSI(14) {last['rsi']:.1f}")
-    chk("Opening range", ltp > orh, ltp < orl, f"15-min range {orl:.2f} – {orh:.2f}")
-    chk("Prev day H/L", ltp > pdh, ltp < pdl, f"PDH {pdh:.2f} / PDL {pdl:.2f}")
-
-    score = sum(c["v"] for c in checks)
+    ltp, vwap = float(F.c[i]), float(F.vw[i])
+    e9, e21, r, a, st, sd = float(F.e9[i]), float(F.e21[i]), float(F.rsi[i]), float(F.atr[i]), float(F.st[i]), float(F.sd[i])
+    orh, orl, pdh, pdl, pdc = float(F.orh[i]), float(F.orl[i]), float(F.pdh), float(F.pdl), float(F.pdc)
+    n = int(F.n[i])
+    rvol = None if np.isnan(F.rvol[i]) else float(F.rvol[i])
+    day_open, day_high, day_low = float(F.o[0]), float(F.dhigh[i]), float(F.dlow[i])
+    details = {
+        "VWAP": f"LTP {'above' if ltp > vwap else 'below'} VWAP {vwap:.2f}",
+        "EMA 9/21": f"EMA9 {e9:.2f} vs EMA21 {e21:.2f}",
+        "Supertrend": f"{'Green' if sd == 1 else 'Red'} @ {st:.2f}",
+        "RSI": f"RSI(14) {r:.1f}",
+        "Opening range": f"15-min range {orl:.2f} – {orh:.2f}",
+        "Prev day H/L": f"PDH {pdh:.2f} / PDL {pdl:.2f}",
+    }
+    checks = [{"label": k, "v": int(F.v[k][i]), "detail": details[k]} for k in details]
+    score = int(F.score[i])
     max_score = len(checks)
 
     tags = []
@@ -374,13 +403,11 @@ def scan_intraday_one(sym, df, min_stop=None, nifty=None):
         tags.append("PDH Breakout")
     if ltp < pdl:
         tags.append("PDL Breakdown")
-    st_flip = df["st_dir"].iloc[-6:].nunique() > 1
-    if st_flip:
-        tags.append("Supertrend Flip " + ("↑" if last["st_dir"] == 1 else "↓"))
-    e_prev = (df["ema9"] - df["ema21"]).iloc[-6:]
-    if (e_prev.iloc[0] < 0) and (e_prev.iloc[-1] > 0):
+    if F.flip[i]:
+        tags.append("Supertrend Flip " + ("↑" if sd == 1 else "↓"))
+    if F.e0[i] < 0 and F.e[i] > 0:
         tags.append("EMA Bull Cross")
-    if (e_prev.iloc[0] > 0) and (e_prev.iloc[-1] < 0):
+    if F.e0[i] > 0 and F.e[i] < 0:
         tags.append("EMA Bear Cross")
     if rvol and rvol >= 1.5:
         tags.append("Volume Surge")
@@ -394,17 +421,15 @@ def scan_intraday_one(sym, df, min_stop=None, nifty=None):
     if gap < -1:
         tags.append("Gap Down")
 
-    sl, tgt = intraday_plan(ltp, score, last["st"], last["st_dir"], last["atr"], min_stop)
-    try:
-        since, since_bars, before, chk_score = _signal_since(df, today, pdh, pdl)
-        if chk_score != score:  # must agree with the checks above; if not, don't show a wrong time
-            since = since_bars = before = None
-    except Exception:
-        since = since_bars = before = None
+    sl, tgt = intraday_plan(ltp, score, st, sd, a, min_stop)
+    now = pd.Timestamp.now(tz=IST)
+    k = int(F.run[i])  # when did the current signal start today?
+    since = min(F.index[k] + pd.Timedelta(minutes=5), now).strftime("%H:%M")  # a candle still forming: "now"
+    since_bars, before = i - k + 1, (F.sig[k - 1] if k > 0 else None)
 
-    at = min(df.index[-1] + pd.Timedelta(minutes=5), pd.Timestamp.now(tz=IST)).strftime("%H:%M")  # end of the last candle
+    at = min(F.index[i] + pd.Timedelta(minutes=5), now).strftime("%H:%M")  # end of the candle
     side = 1 if score > 0 else -1
-    ext = (ltp - vwap) * side / last["atr"] if last["atr"] else None
+    ext = (ltp - vwap) * side / a if a else None
     aplus = aplus_check(score, rvol, nifty, at, ext) if score else []
     is_aplus = bool(aplus) and all(c["ok"] for c in aplus)
     rr = REWARD_RISK
@@ -417,13 +442,21 @@ def scan_intraday_one(sym, df, min_stop=None, nifty=None):
         "aplus": is_aplus, "aplus_checks": aplus, "rr": rr,
         "symbol": sym, "ltp": _r(ltp), "chg": _r((ltp - pdc) / pdc * 100),
         "open": _r(day_open), "high": _r(day_high), "low": _r(day_low), "prev_close": _r(pdc),
-        "vwap": _r(vwap), "rsi": _r(last["rsi"], 1), "rvol": _r(rvol),
+        "vwap": _r(vwap), "rsi": _r(r, 1), "rvol": _r(rvol),
         "score": score, "max_score": max_score, "signal": _signal(score, max_score),
         "tags": tags, "checks": checks,
         "entry": _r(ltp) if sl else None, "sl": _r(sl), "target": _r(tgt),
-        "trend": "Up" if last["st_dir"] == 1 else "Down",
+        "trend": "Up" if sd == 1 else "Down",
         "since": since, "since_bars": since_bars, "since_from": before,  # current signal held since this candle
     }
+
+
+def scan_intraday_one(sym, df, min_stop=None, nifty=None):
+    """Intraday scan of one stock at its latest candle. nifty: Nifty's score then (nifty_score), for A+."""
+    if len(df) < 30:
+        return None
+    F = IntradayFrame(df)
+    return intraday_at(sym, F, len(F.index) - 1, min_stop, nifty) if F.ok else None
 
 
 # --------------------------------------------------------------------------

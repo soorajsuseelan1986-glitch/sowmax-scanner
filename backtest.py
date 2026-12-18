@@ -20,7 +20,7 @@ from datetime import datetime
 import pandas as pd
 
 import scanner
-from scanner import IST, _lock, _r, scan_intraday_one
+from scanner import IST, _lock, _r
 from universe import UNIVERSES
 
 BAR = pd.Timedelta(minutes=5)
@@ -152,17 +152,24 @@ def candidates(universe):
                 while _scan_running():
                     time.sleep(0.2)
                 time.sleep(0.002)
+                try:  # the whole day worked out once; each slot is then a lookup (same result as re-scanning)
+                    F = scanner.IntradayFrame(win)
+                except Exception as e:
+                    print(f"[backtest] {sym} {day}: {e}")
+                    continue
+                if not F.ok or F.today != day:
+                    continue
                 for slot in SLOTS:
                     hh, mm = map(int, slot.split(":"))
                     cutoff = pd.Timestamp(datetime(day.year, day.month, day.day, hh, mm), tz=IST)
-                    seen = win[win.index + BAR <= cutoff]
-                    if seen.empty or seen.index[-1].date() != day:
+                    row = F.row_for(cutoff)
+                    if row is None:
                         continue
                     after = today[(today.index + BAR > cutoff) & (today.index + BAR <= sq)]
                     if after.empty:
                         continue
                     try:
-                        r = scan_intraday_one(sym, seen, min_stop=0, nifty=nifty_at(day, slot, cutoff))  # raw stop; widths are applied later
+                        r = scanner.intraday_at(sym, F, row, min_stop=0, nifty=nifty_at(day, slot, cutoff))  # raw stop; widths are applied later
                     except Exception as e:
                         print(f"[backtest] {sym} {day} {slot}: {e}")
                         continue

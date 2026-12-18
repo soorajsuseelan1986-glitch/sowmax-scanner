@@ -264,6 +264,11 @@ at any time, and what happened next:
   (slow on Groww, which limits requests a second), unless you pick a time later than the newest candle today.
   Every result is kept: a time you've already looked at comes back instantly, and past days are kept until midnight.
   Only the last 5 days of candles are scanned (Groww sends ~8), which halves the work on Render's small CPU.
+  Each stock's whole day is worked out once (`IntradayFrame` in `scanner.py`: every indicator, check, relative volume
+  and "since" for every 5-min candle), and each time you pick just reads the row for that time: ~0.05 s for 100
+  stocks after the first pick of a day. The values only use candles up to their own, so a row is exactly what
+  re-scanning with only those candles gives (checked: same result for 21,600 stock/day/time cases). The live
+  scan and the backtest use the same code; the backtest got ~8× faster (Nifty 100, 60 days: ~70 s instead of ~9 min).
 
 ### Backtest (last month)
 **📊 Backtest last month** in the Time machine bar replays the intraday scanner over about a month (~20 trading days)

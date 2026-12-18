@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 
 import scanner
-from scanner import IST, _lock, _r, _raw_cache, scan_intraday_one
+from scanner import IST, _lock, _r, _raw_cache
 from universe import UNIVERSES
 
 BAR = pd.Timedelta(minutes=5)
@@ -36,6 +36,36 @@ def times():
         out.append(t.strftime("%H:%M"))
         t += timedelta(minutes=5)
     return out
+
+
+_frames = {}  # (universe, day) -> (download time, {ticker: IntradayFrame})
+
+
+def _frames_for(universe, day, data, ts, upto):
+    """Every stock's IntradayFrame for a day: worked out once, then each time of the day is a quick lookup.
+    Frames from an earlier download still serve today's times up to that download (those candles had
+    finished then, so they're the same); a later time today needs frames from newer candles."""
+    with _lock:
+        hit = _frames.get((universe, day))
+    if hit and (day < upto.date() or upto <= pd.Timestamp(hit[0], unit="s", tz=IST)):
+        return hit[1]
+    frames = {}
+    for t in [s + ".NS" for s in UNIVERSES[universe]["symbols"]] + [scanner.NIFTY]:
+        df = data.get(t)
+        if df is None or df.empty:
+            continue
+        try:
+            F = scanner.IntradayFrame(df[df.index.date <= day])
+        except Exception as e:
+            print(f"[replay] {t} frame: {e}")
+            continue
+        if F.ok and F.today == day:
+            frames[t] = F
+    with _lock:
+        if len(_frames) > 12:
+            _frames.clear()
+        _frames[(universe, day)] = (ts, frames)
+    return frames
 
 
 def _candles(universe, need_after=None):
@@ -164,29 +194,30 @@ def replay(universe="nifty50", day=None, at="09:20"):
                 "market": {"status": status, "label": label}, "indices": scanner.get_indices(),
                 "replay": {**done["replay"], "live_day": live_day, "future": future}}
 
-    nf = data.get(scanner.NIFTY)
+    frames = _frames_for(universe, day, data, ts, min(cutoff, now))
     try:  # Nifty's score at the same time, for the A+ check
-        nifty = scanner.nifty_score(nf[(nf.index.date <= day) & (nf.index + BAR <= cutoff)]) if nf is not None else None
+        nfr = frames.get(scanner.NIFTY)
+        nr = scanner.intraday_at("NIFTY", nfr, nfr.row_for(cutoff)) if nfr else None
+        nifty = nr["score"] if nr else None
     except Exception as e:
         print("[replay] nifty score failed:", e)
         nifty = None
     results, failed = [], []
     for sym in UNIVERSES[universe]["symbols"]:
         df = data.get(sym + ".NS")
+        F = frames.get(sym + ".NS")
         if df is None or df.empty:
             failed.append(sym)
             continue
-        df = df[df.index.date <= day]
-        seen = df[df.index + BAR <= cutoff]  # only candles that had finished by the chosen time
-        if seen.empty or seen.index[-1].date() != day:
-            continue  # no candle of that day yet at that time
-        try:
-            r = scan_intraday_one(sym, seen, nifty=nifty)
+        if F is None:
+            continue  # no candles on that day
+        try:  # the scan as it was at that time: the row of the last candle finished by then
+            r = scanner.intraday_at(sym, F, F.row_for(cutoff), nifty=nifty)
         except Exception as e:
             print(f"[replay] {sym}: {e}")
             r = None
         if not r:
-            continue
+            continue  # no candle of that day yet at that time
         after = df[(df.index + BAR > cutoff) & (df.index.date == day)]
         r["outcome"] = _outcome(r, after, live_day)
         results.append(r)
