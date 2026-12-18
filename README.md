@@ -162,7 +162,7 @@ VWAP · EMA 9/21 · Supertrend (10,3) · RSI(14) > 55 / < 45 · 15-min opening r
 Setups it tags: ORB Breakout/Breakdown, PDH/PDL break, Supertrend flip, EMA cross, Volume surge
 (relative volume vs. the same time on previous days), Open = Low / Open = High, Gap up/down.
 Stop = just beyond the Supertrend line (kept within 0.5–2.5 ATR), or 1.5 ATR if Supertrend points the other way,
-and **never closer than 0.6% of the price** (`MIN_STOP_PCT`). Target = 2× risk (2R). The 0.6% floor comes from the
+and **never closer than 0.6% of the price** (`MIN_STOP_PCT`). Target = 2× risk (2R), or 1.5R for A+ setups (below). The 0.6% floor comes from the
 backtest: tighter stops sit inside normal 5-minute noise and lost the most (−0.18R a trade with no floor vs −0.10R
 with 0.6%, Nifty 50, 12 Nov – 10 Dec 2026).
 
@@ -185,7 +185,14 @@ and the profit per trade is no lower.
 A+ only: **+0.12R a trade** (52% win rate, 32% reach the target, about 10 trades a day across Nifty 100), positive
 in both halves of the period and with each threshold nudged up or down. It is a modest edge on a short sample,
 not a guarantee. Watch the **A+ setups only** line in the Backtest to see if it still holds.
-The drawer shows the A+ checklist for each stock, with what's missing. Rules: `APLUS` in `scanner.py`.
+The drawer shows the A+ checklist for each stock, with what's missing, and the plan's real risk-reward (1 : 1.5 for
+A+). Rules and thresholds: `APLUS` in `scanner.py`.
+- **How Nifty is scored:** the intraday scan also downloads Nifty 50's 5-min candles (`^NSEI`, Yahoo or Groww) and runs
+  the same 6 checks on them, at the same candle as the stocks. The time machine and the backtest do the same at each
+  past time, so A+ flags there are what you would have seen then.
+- **Often there are none.** Outside 10:00 – 13:00, on a flat or mixed Nifty (score between −3 and +3), or when the
+  movers have already run far from VWAP, the list has no A+ setups. That is the filter working: those are the
+  conditions that lost money.
 
 ### Signal since (Since column)
 Each intraday stock shows **since when its current signal has held today**, e.g. **Strong Buy · since 09:45**:
@@ -248,16 +255,22 @@ at any time, and what happened next:
 - Link: `/?mode=intraday&at=09:20&date=2026-12-10`. Data: `/api/replay?universe=nifty50&date=2026-12-10&time=09:20`.
 - The summary also shows **Average R after costs** (1R = the amount risked; above 0 = the plans made money). With a
   1:2 target you only need to win more than 1 in 3, so this is a better score than the win rate.
+- **A+ setups** are flagged as they were at the chosen time (Nifty scored at that time too), with their 1.5R targets.
+  Tick the **A+ Setup** chip to see how only those trades went.
 - Code: [`replay.py`](replay.py). It reuses the last intraday scan's candles, so replays are instant after a scan.
 
 ### Backtest (last month)
 **📊 Backtest last month** in the Time machine bar replays the intraday scanner over about a month (~20 trading days)
 and scores it like a trader would:
-- Every day the scan runs at 09:30, 10:00 … 14:30 using **only candles finished by then**. Each stock's **first
-  signal of the day** is traded at that price with the scanner's stop and a 1:2 target. If neither is hit, it's
+- Every day the scan runs at 09:30, 10:00 … 14:30 using **only candles finished by then**, with the 5 days of candles
+  up to that day (like the live scan, so relative volume is against the same 4 earlier days). Each stock's **first
+  signal of the day** is traded at that price with the scanner's stop and a 1:2 target (1:1.5 for A+ setups). If neither is hit, it's
   squared off at **15:15** (like a broker's intraday auto square-off). A candle touching both counts as a stop.
 - Results are in **R** (1R = the amount risked), **after costs** (default 0.08% round trip for brokerage, taxes and
   slippage; change it in the card and press **Run again**).
+- **A+ setups only** (gold line above the headline): the same scoring for just the first A+ signal per stock per day.
+  This is the number to watch. Nifty 100, 59 days to 18 Dec 2026: 600 trades, 32% hit the target, 52% win rate,
+  **+0.12R a trade**, profit factor 1.26, longest losing streak 12. A+ trades are marked in the latest trades list.
 - Headline: trades, win rate (needs > 33% at 1:2), **average R per trade** (expectancy), total R, profit factor
   (> 1 = profit), average win / loss, longest losing streak, and the total in ₹ at your position size. A red/green
   banner says plainly whether the rules made or lost money, and a bar per day shows good and bad days.
@@ -619,6 +632,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Options Strategy: two different ratios | **Max reward : max risk** = best vs worst case if held to expiry. **Planned target : stop** = what you make at the target vs lose at the stop. Both are correct. |
 | Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo (only works when the update changed the CSS; `app.js` and the pages need a login). For other updates, check that the newest commit shows **Deployed** in Render's Events tab or on GitHub (repo page → Deployments). |
 | Scans got slower, or many stocks show as failed (Yahoo) | Yahoo may be limiting how many requests come in at once. Set `YF_WORKERS=8` on Render (Environment) and redeploy. |
+| Intraday shows no A+ setups | Normal much of the day: A+ needs 10:00 – 13:00, Nifty scoring ±4 or more the same way, 1.5× volume and price within 2 ATR of VWAP. Open a stock's drawer to see which A+ checks it misses. |
 | First page load is very slow | Render free plan waking up (30–60 s). See the ping / Starter tip under Deploy. |
 | Time machine: "That time hasn't come yet today" | The chosen time is later than now. The table shows the scan with the candles so far; outcomes appear once later candles exist. |
 | Time machine: a later time today isn't in the list | During market hours today only lists times that have passed (up to the latest finished 5-min candle). It grows by itself with auto-refresh, or press Scan now. |
