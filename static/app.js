@@ -858,6 +858,9 @@ function openDrawer(sym) {
   $("#dRR").textContent = `· 1 : ${x.rr || 2} risk-reward${x.aplus ? " (A+: closer target)" : ""}`;
   const side = x.score > 0 ? "Long" : x.score < 0 ? "Short" : null;
   const risk = x.sl != null ? Math.abs(x.entry - x.sl) : 0;
+  const canBuy = abReady() && state.mode === "intraday" && !state.replay && side === "Long" && x.sl != null && x.sl < x.entry;
+  $("#dBuy").innerHTML = canBuy ? `<button class="btn primary ab-buy" id="dBuyBtn">Buy on Alice Blue</button>` : "";
+  if (canBuy) $("#dBuyBtn").onclick = () => openTicket({ kind: "stock", symbol: sym, entry: x.entry, stop: x.sl, target: x.target, qty: (sizeOf(x) || {}).q || 1, label: sym });
   $("#dPlan").innerHTML = side
     ? `<div class="box"><div class="k">${x.trigger ? "Buy above" : side + " entry"}</div><div class="v">${fmt(x.entry)}</div></div>
        <div class="box sl"><div class="k">Stop loss</div><div class="v down">${fmt(x.sl)}</div></div>
@@ -1640,6 +1643,7 @@ function renderIdxOpt() {
       <div class="io-lv"><div><small>Buy near</small><b>₹${fmt(p.entry)}</b></div><div class="sl"><small>Stop-loss (${p.sl_pct}%)</small><b>₹${fmt(p.sl)}</b></div>
         <div class="tg"><small>Target 1</small><b>₹${fmt(p.t1)}</b></div><div class="tg"><small>Target 2</small><b>₹${fmt(p.t2)}</b></div></div>
       <div class="ft">Risk ₹${fmt(p.risk_lot, 0)} per lot for ₹${fmt(p.reward_lot, 0)} at Target 1. Book half at T1, then trail the rest with the premium's Supertrend (₹${fmt(p.trail)}).</div>
+      ${!d.tm && abReady() ? `<div class="ft"><button class="btn primary ab-buy" data-io-buy="${esc(best.symbol)}">Buy on Alice Blue</button></div>` : ""}
       ${best.outcome ? `<div class="io-what ${ioOc(best.outcome)[0]}"><b>What happened:</b> ${best.outcome.text}${best.outcome.pnl_lot != null ? ` · <b>${ioMoney(best.outcome.pnl_lot)}</b> per lot (${best.outcome.r > 0 ? "+" : ""}${best.outcome.r}R)` : ""}${best.outcome.best_pct != null ? ` · best ${best.outcome.best_pct > 0 ? "+" : ""}${best.outcome.best_pct}% after entry` : ""}</div>` : ""}
     </div>`;
   } else {
@@ -1663,6 +1667,7 @@ function renderIdxOpt() {
       ${r.outcome ? `<p class="io-what ${ioOc(r.outcome)[0]}"><b>What happened:</b> ${r.outcome.text}${r.outcome.pnl_lot != null ? ` · ${ioMoney(r.outcome.pnl_lot)} per lot (${r.outcome.pnl_pct > 0 ? "+" : ""}${r.outcome.pnl_pct}% on the premium, ${r.outcome.r > 0 ? "+" : ""}${r.outcome.r}R) · best ${r.outcome.best_pct > 0 ? "+" : ""}${r.outcome.best_pct}% after entry` : ""}</p>` : ""}
       ${r.why.length ? `<p class="io-why">Not a Strong buy: ${r.why.join("; ")}.</p>` : ""}
       <ul class="io-chk">${r.checks.map((c) => `<li><span class="${c.ok === null ? "na" : c.ok ? "y" : "no"}">${c.ok === null ? "–" : c.ok ? "✓" : "✗"}</span><b>${c.name} <span class="muted">${c.got}/${c.pts}</span></b><span>${c.text}</span></li>`).join("")}</ul>
+      ${!d.tm && abReady() && ["STRONG BUY", "BUY"].includes(r.verdict) ? `<button class="btn primary ab-buy" data-io-buy="${esc(r.symbol)}">Buy on Alice Blue</button>` : ""}
       <div class="io-plan">${r.symbol} · buy near ₹${fmt(r.plan.entry)} · SL ₹${fmt(r.plan.sl)} (${r.plan.sl_pct}%) · T1 ₹${fmt(r.plan.t1)} · T2 ₹${fmt(r.plan.t2)} · risk ₹${fmt(r.plan.risk_lot, 0)}/lot${r.volume != null ? ` · volume today ${fmtVol(r.volume)}` : ""}${r.thin ? " · thin" : ""}</div>
     </td></tr>`;
   $("#ioList").innerHTML = rows.length ? `<table><thead><tr><th>Strike</th><th class="n">Premium</th><th class="n hp">Chg</th><th class="${tmv ? "hs" : ""}">Score</th><th class="hp">Checks</th><th>Verdict</th><th class="hp">Stop → Target</th><th class="n hp">Risk / lot</th>${tmv ? "<th>Result</th>" : ""}</tr></thead><tbody>` +
@@ -1676,6 +1681,143 @@ function renderIdxOpt() {
   $("#ioNote").innerHTML = `${d.tm ? `Time machine: the scan uses only candles finished by ${d.tm.time}; <b>Result</b> follows each plan on the rest of that day (half booked at Target 1 with the stop moved to entry, the rest at Target 2, the stop or the 15:15 close; a candle touching both stop and target counts as the stop). ${live ? `Real option candles from ${FEED_TXT[d.feed] || "the broker"} for ${d.live_rows} of ${d.rows.length} strikes.` : "Expired weekly contracts aren't kept by the broker, so this day uses <b>modelled</b> premiums (Black-Scholes from the index)."} ` : ""}${live ? `Live premiums and 5-min candles from ${FEED_TXT[d.feed] || "your broker"}.` : "<b>Modelled premiums</b> (Black-Scholes from the index, India VIX as volatility): the VWAP and volume checks need live data, and the premium only echoes the index."}
     Strong buy = score 75+, index trend agreeing (±${d.threshold}), the premium's Supertrend green, between ${d.window.first} and ${d.window.last}, not stretched above its Supertrend and enough volume.
     Tap a row for its checks. These rules aren't backtested on real option prices: check the premium in your broker before you trade.`;
+}
+
+
+// ---------- Alice Blue: connect, order screen, orders (orders go out via the home order agent) ----------
+const ab = { st: null, acct: null, timer: null, tk: null };
+async function abFetch(url, body) {
+  const r = await fetch(url, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Sowmax": "1" }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  return d;
+}
+const abReady = () => ab.st && ab.st.alice_login;
+async function abStatus() {
+  try { ab.st = await abFetch("/api/broker/status"); } catch { ab.st = null; }
+  const c = $("#abChip");
+  if (!abReady()) { c.hidden = true; return ab.st; }
+  c.hidden = false;
+  c.className = `ab-chip ${ab.st.connected ? (ab.st.agent ? "on" : "half") : ""}`;
+  c.querySelector("span").textContent = ab.st.connected ? `Alice Blue · ${ab.st.client}` : "Connect Alice Blue";
+  c.title = ab.st.connected ? (ab.st.agent ? "Connected; home order agent running" : "Connected, but the home order agent isn't running") : "Connect your Alice Blue account";
+  return ab.st;
+}
+const abNext = () => encodeURIComponent(location.pathname + location.search);
+const abVal = (v) => (v == null || v === "" ? "—" : isNaN(+v) ? esc(String(v)) : `₹${fmt(+v)}`);
+
+async function openAbPanel() {
+  $("#abPanel").hidden = false;
+  ab.acct = null;
+  await renderAbPanel(true);
+  clearInterval(ab.timer);
+  ab.timer = setInterval(() => renderAbPanel(false), 5000);
+}
+function closeAbPanel() { $("#abPanel").hidden = true; clearInterval(ab.timer); }
+
+async function renderAbPanel(withAccount) {
+  const s = await abStatus(), box = $("#abPanelCard");
+  if (!s) { box.innerHTML = `<p>Couldn't read the trading status.</p>`; return; }
+  if (withAccount && s.connected && s.agent) { try { ab.acct = await abFetch("/api/broker/account"); } catch (e) { ab.acct = { err: e.message }; } }
+  const row = (ok, t, d, act = "") => `<div class="ab-row"><span class="ab-dot ${ok === true ? "on" : ok === false ? "off" : "half"}"></span><div><b>${t}</b><small>${d}</small></div>${act}</div>`;
+  const lim = ab.acct && Array.isArray(ab.acct.limits) ? ab.acct.limits[0] : ab.acct && ab.acct.limits;
+  const pos = ab.acct && Array.isArray(ab.acct.positions) ? ab.acct.positions.filter((p) => +p.netQuantity || +p.dayBuyQuantity || +p.daySellQuantity) : [];
+  box.innerHTML = `
+    <div class="ab-top"><h3>Alice Blue</h3><button class="icon-btn" data-x="1" aria-label="Close">✕</button></div>
+    ${row(s.connected, s.connected ? `Connected · ${esc(s.client)}` : "Not connected", s.connected ? `Since ${s.connected_at}. Connect again each morning (Alice Blue sessions end daily) and after the site restarts.` : "Sign in on Alice Blue's own page; the site keeps the session in server memory only.",
+      s.connected ? `<button class="btn" data-dis="1">Disconnect</button>` : `<a class="btn primary" href="/login/aliceblue?next=${abNext()}">Connect Alice Blue</a>`)}
+    ${row(s.agent, s.agent ? "Home order agent running" : "Home order agent not running", s.agent ? `On ${esc(s.agent_info.host || "your computer")} · IP ${esc(s.agent_info.ip || "?")} · checked ${s.agent_seen}s ago` : "Orders leave from your registered static IP through home_agent.py on your computer. Start it with ./run_agent.sh.")}
+    ${row(s.trading && s.window === "open" ? true : s.trading ? null : false, s.trading ? "Trading on" : "Trading off", `${s.trading ? "" : "Set TRADING_ENABLED=1 on Render to allow orders. "}Max ₹${fmt(s.max_value, 0)} per order · ${s.window === "open" ? "market open for orders (9:15–15:15)" : esc(s.window)}`)}
+    ${ab.acct ? `<div class="ab-sec"><h4>Funds</h4>${ab.acct.err || ab.acct.limits_error ? `<p class="down">${esc(ab.acct.err || ab.acct.limits_error)}</p>` : lim ? `<div class="ab-kv">${["tradingLimit", "openingCashLimit", "utilizedMargin", "collateralMargin"].map((k) => `<div><small>${k.replace(/([A-Z])/g, " $1").toLowerCase()}</small><b>${abVal(lim[k])}</b></div>`).join("")}</div>` : "<p class='muted'>—</p>"}</div>
+      <div class="ab-sec"><h4>Positions today</h4>${ab.acct.positions_error ? `<p class="down">${esc(ab.acct.positions_error)}</p>` : pos.length ? `<table class="ab-t"><tr><th>Symbol</th><th>Net qty</th><th>Avg</th><th>Realised</th></tr>${pos.map((p) => `<tr><td>${esc(p.tradingSymbol)}</td><td>${p.netQuantity}</td><td>${abVal(p.netAveragePrice)}</td><td>${abVal(p.realizedPnl)}</td></tr>`).join("")}</table>` : "<p class='muted'>No positions today.</p>"}</div>` : ""}
+    <div class="ab-sec"><h4>Orders from this site</h4>${s.orders.length ? s.orders.map((o) => `<div class="ab-o">
+        <div class="ab-oh"><b>${esc(o.label)}</b><span class="oc ${o.state === "FILLED" || o.state === "EXITED" ? "win" : /REJ|CANC/.test(o.state) ? "loss" : "flat"}">${o.state}</span>
+          ${o.sl_state ? `<span class="oc ${o.sl_state === "OPEN" ? "flat" : o.sl_state === "HIT" ? "loss" : "loss"}">SL ${o.sl_state}</span>` : ""}
+          ${["OPEN", "PARTIAL"].includes(o.state) ? `<button class="btn" data-cancel="${o.id}">Cancel</button>` : ""}
+          ${o.state === "FILLED" && o.sl_state !== "HIT" ? `<button class="btn sell" data-exit="${o.id}">Exit now</button>` : ""}</div>
+        <ul>${o.events.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`).join("") : "<p class='muted'>None yet. Use Buy on an intraday stock or an Index Intraday strike.</p>"}</div>
+    <p class="ab-err down" id="abErr"></p>`;
+  box.onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.x) return closeAbPanel();
+    const act = b.dataset.cancel ? ["cancel", b.dataset.cancel, `Cancel order ${b.dataset.cancel}?`]
+      : b.dataset.exit ? ["exit", b.dataset.exit, "Exit now: cancel the stop-loss and SELL the whole position at market?"]
+      : b.dataset.dis ? ["disconnect", null, "Disconnect Alice Blue from the site?"] : null;
+    if (!act || !confirm(act[2])) return;
+    b.disabled = true;
+    try { await abFetch(`/api/broker/${act[0]}`, act[1] ? { id: act[1] } : {}); await renderAbPanel(true); }
+    catch (err) { $("#abErr").textContent = err.message; b.disabled = false; }
+  };
+}
+
+async function openTicket(spec) {
+  const box = $("#abTicketCard");
+  $("#abTicket").hidden = false;
+  box.innerHTML = `<div class="sm-ring"><div class="spinner"></div></div><h3>Preparing the order…</h3><p class="sm-sub">Looking up ${esc(spec.label)} in Alice Blue and checking margin.</p>`;
+  let t;
+  try { t = await abFetch("/api/broker/preview", spec); }
+  catch (e) { box.innerHTML = `<h3>Can't prepare this order</h3><p class="down">${esc(e.message)}</p><button class="btn" data-x="1">Close</button>`; box.onclick = (ev) => ev.target.closest("[data-x]") && ($("#abTicket").hidden = true); return; }
+  ab.tk = t;
+  const m = t.margin || {};
+  box.innerHTML = `
+    <div class="ab-top"><h3>Buy ${esc(t.label)}</h3><button class="icon-btn" data-x="1" aria-label="Close">✕</button></div>
+    <p class="ab-real">⚠ This places a <b>real order</b> in your Alice Blue account (${esc(t.instrument.exchange)} · ${esc(t.instrument.symbol)} · INTRADAY).</p>
+    <div class="ab-form">
+      <label>Quantity${t.lot > 1 ? ` <small>(lot ${t.lot})</small>` : ""}<input id="tkQty" type="number" min="${t.lot}" step="${t.lot}" value="${t.qty}"></label>
+      <label>Order type<select id="tkType"><option value="LIMIT">Limit</option><option value="MARKET">Market</option></select></label>
+      <label>Limit price<input id="tkPrice" type="number" step="${t.instrument.tick}" value="${t.price}"></label>
+    </div>
+    <div class="ab-kv">
+      <div><small>Order value</small><b id="tkVal"></b></div>
+      <div class="sl"><small>Stop-loss (auto after fill)</small><b>₹${fmt(t.stop)}</b><small>SL sell, limit ₹${fmt(t.sl_limit)}</small></div>
+      <div class="tg"><small>Target (shown, not placed)</small><b>${t.target ? `₹${fmt(t.target)}` : "—"}</b></div>
+      <div><small>Loss if stopped</small><b class="down" id="tkRisk"></b></div>
+      <div><small>Margin needed</small><b>${abVal(m.currentOrderMargin)}</b><small>for ${t.qty}</small></div>
+      <div><small>Cash available</small><b>${abVal(m.totalCashAvailable)}</b>${+m.fundShort > 0 ? `<small class="down">short ₹${fmt(+m.fundShort)}</small>` : ""}</div>
+    </div>
+    ${t.margin_note ? `<p class="muted ab-note">Margin check: ${esc(t.margin_note)}</p>` : ""}
+    ${t.notes && t.notes.length ? `<p class="ab-note">${t.notes.map(esc).join(" ")}</p>` : ""}
+    <ul class="ab-prob" id="tkLim" hidden></ul>
+    ${t.problems.length ? `<ul class="ab-prob">${t.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+    <p class="muted ab-note">When the buy fills, the site places a stop-loss SELL for the filled quantity. Book the target yourself or with <b>Exit now</b> in the Alice Blue panel. This screen is valid for 3 minutes.</p>
+    <div class="ab-btns"><button class="btn" data-x="1">Cancel</button><button class="btn primary ab-place" id="tkGo" ${t.can_place ? "" : "disabled"}>Place BUY order</button></div>
+    <p class="ab-err down" id="tkErr"></p>`;
+  const upd = () => {
+    const q = +$("#tkQty").value || 0, mk = $("#tkType").value === "MARKET", p = mk ? t.price : +$("#tkPrice").value || 0;
+    $("#tkPrice").disabled = mk;
+    $("#tkVal").textContent = `₹${fmt(q * p)}${mk ? " (approx.)" : ""}`;
+    $("#tkRisk").textContent = `−₹${fmt(q * Math.max(0, p - t.stop))}`;
+    const bad = [];
+    if (q * p > t.max_value) bad.push(`Order value ₹${fmt(q * p, 0)} is above the ₹${fmt(t.max_value, 0)} limit.`);
+    if (!q || q % t.lot) bad.push(`Quantity must be a multiple of ${t.lot}.`);
+    if (!mk && p <= t.stop) bad.push("The limit price must be above the stop-loss.");
+    $("#tkLim").hidden = !bad.length;
+    $("#tkLim").innerHTML = bad.map((b) => `<li>${esc(b)}</li>`).join("");
+    $("#tkGo").disabled = !t.can_place_base || bad.length > 0;
+  };
+  ["tkQty", "tkType", "tkPrice"].forEach((id) => $(`#${id}`).addEventListener("input", upd));
+  upd();
+  box.onclick = async (e) => {
+    if (e.target.closest("[data-x]")) { $("#abTicket").hidden = true; return; }
+    if (!e.target.closest("#tkGo")) return;
+    const q = +$("#tkQty").value, mk = $("#tkType").value === "MARKET", p = +$("#tkPrice").value;
+    if (!confirm(`Place a REAL order: BUY ${q} ${t.instrument.symbol} ${mk ? "at MARKET" : "at ₹" + p} (INTRADAY) in Alice Blue?`)) return;
+    const go = $("#tkGo"); go.disabled = true; go.textContent = "Placing…";
+    try {
+      const o = await abFetch("/api/broker/order", { ticket_id: t.ticket_id, qty: q, order_type: mk ? "MARKET" : "LIMIT", price: p });
+      box.innerHTML = `<div class="sm-ring ok">✓</div><h3>Order placed</h3><p class="sm-sub">Alice Blue order <b>${esc(o.id)}</b>: BUY ${o.qty} ${esc(o.symbol)}. The stop-loss goes in automatically when it fills.</p>
+        <div class="ab-btns"><button class="btn" data-x="1">Close</button><button class="btn primary" data-panel="1">Follow it</button></div>`;
+      box.onclick = (ev) => { if (ev.target.closest("[data-x]")) $("#abTicket").hidden = true; if (ev.target.closest("[data-panel]")) { $("#abTicket").hidden = true; openAbPanel(); } };
+      abStatus();
+    } catch (err) { $("#tkErr").textContent = err.message; go.textContent = "Place BUY order"; }
+  };
+}
+
+function ioBuySpec(d, r) {
+  const per = r.plan.entry - r.plan.sl;
+  const lots = Math.max(1, Math.floor((size.cap * size.risk) / 100 / (per * d.lot)));
+  return { kind: "option", key: d.key, type: r.kind, strike: r.strike, expiry: d.expiry, entry: r.plan.entry, stop: r.plan.sl,
+           target: r.plan.t1, qty: lots * d.lot, label: `${d.key} ${r.strike} ${r.kind}` };
 }
 
 // ---------- misc ----------
@@ -2164,6 +2306,15 @@ function bind() {
     $$("#ioSide button").forEach((x) => x.classList.toggle("on", x === b));
     renderIdxOpt();
   });
+  $("#idxOpt").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-io-buy]");
+    if (!b || !io.data) return;
+    const r = io.data.rows.find((x) => x.symbol === b.dataset.ioBuy);
+    if (r) openTicket(ioBuySpec(io.data, r));
+  });
+  $("#abChip").addEventListener("click", openAbPanel);
+  $("#abPanel").addEventListener("click", (e) => { if (e.target.id === "abPanel") closeAbPanel(); });
+  $("#abTicket").addEventListener("click", (e) => { if (e.target.id === "abTicket") $("#abTicket").hidden = true; });
   $("#ioList").addEventListener("click", (e) => {
     const tr = e.target.closest("tr.r");
     if (!tr) return;
@@ -2293,6 +2444,8 @@ async function init() {
   $("#smHide").addEventListener("click", () => { sm.hidden = true; scanModalStop(); });
   setAuto();
   load();
+  abStatus().then(() => { if (state.mode === "idxopt" && io.data) renderIdxOpt(); });  // Buy buttons need the trading status
+  setInterval(abStatus, 30000);
   if (state.mode === "intraday" && new URLSearchParams(location.search).get("bt")) loadBacktest();  // ?bt=1 opens the backtest  // ?bt=1 opens the backtest
   feedStatus();
 }

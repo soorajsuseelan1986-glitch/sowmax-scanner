@@ -1154,3 +1154,56 @@ td.tagcell { min-width: 190px; max-width: 290px; }
   .io-res { grid-template-columns: 1fr; }
   .io-list .hs { display: none; }
 }
+
+/* ---------- Alice Blue ---------- */
+.ab-chip { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.ab-chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.ab-chip.on i { background: var(--up); box-shadow: 0 0 0 3px var(--up-bg); }
+.ab-chip.half i { background: #e6a023; }
+.ab-modal { align-items: start; overflow-y: auto; }
+.ab-card { max-width: 560px; text-align: left; margin: 40px auto; }
+.ab-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.ab-top h3 { margin: 0; }
+.ab-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+.ab-row > div { flex: 1; min-width: 0; }
+.ab-row b { display: block; font-size: 14px; }
+.ab-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.ab-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #e6a023; }
+.ab-dot.on { background: var(--up); }
+.ab-dot.off { background: var(--down); }
+.ab-sec { margin-top: 14px; }
+.ab-sec h4 { margin: 0 0 8px; font-size: 11.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.ab-kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.ab-kv div { padding: 9px 11px; border-radius: 11px; background: var(--panel-2); border: 1px solid var(--line); min-width: 0; }
+.ab-kv small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+.ab-kv b { font: 700 14.5px var(--mono); }
+.ab-kv .sl { border-color: var(--down-line); background: var(--down-bg); }
+.ab-kv .sl b { color: var(--down); }
+.ab-kv .tg { border-color: var(--up-line); background: var(--up-bg); }
+.ab-kv .tg b { color: var(--up); }
+.ab-t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ab-t th, .ab-t td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line-2); }
+.ab-o { padding: 10px 12px; margin-bottom: 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); }
+.ab-oh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ab-oh b { margin-right: auto; }
+.ab-o ul { margin: 8px 0 0; padding-left: 18px; font: 500 11.5px var(--mono); color: var(--text-2); }
+.ab-real { margin: 0 0 12px; padding: 10px 12px; border-radius: 11px; font-size: 13px; background: rgba(245, 165, 36, .12); border: 1px solid rgba(245, 165, 36, .4); }
+.ab-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ab-form label { font-size: 12px; font-weight: 700; color: var(--text-2); }
+.ab-form input, .ab-form select { display: block; width: 100%; box-sizing: border-box; margin-top: 5px; height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: 600 14px var(--mono); }
+.ab-prob { margin: 8px 0; padding: 10px 12px 10px 28px; border-radius: 11px; background: var(--down-bg); border: 1px solid var(--down-line); color: var(--down); font-size: 13px; }
+.ab-note { font-size: 12px; margin: 8px 0; }
+.ab-btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+.ab-place { min-width: 170px; }
+.ab-err { min-height: 1em; margin: 8px 0 0; font-size: 13px; }
+.sm-ring.ok { font-size: 26px; color: var(--up); background: var(--up-bg); }
+.btn.sell { border-color: var(--down-line); color: var(--down); }
+.ab-buy { margin-top: 12px; }
+#dBuy .ab-buy { width: 100%; }
+@media (max-width: 640px) {
+  .ab-chip span { display: none; }
+  .ab-chip { padding: 0 11px; }
+  .ab-form, .ab-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ab-card { margin: 12px auto; }
+}
+.ab-btns .btn { margin: 0; }

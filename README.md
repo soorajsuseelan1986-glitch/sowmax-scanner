@@ -79,6 +79,83 @@ Never put these values in the code: the GitHub repo is public. After changing th
 - The sign-in page shows a random trading quote (see [Quotes](#quotes)); it's the only file served before sign-in
   besides the page itself and its stylesheet.
 
+### Login with Alice Blue
+The sign-in page can also show **Login with Alice Blue**: it opens Alice Blue's own sign-in page
+(`ant.aliceblueonline.com/?appcode=…`), you sign in there with your Alice Blue credentials, and Alice Blue sends you
+back to the site signed in. The username / password form keeps working.
+
+How it works: Alice Blue returns to `/auth/aliceblue/callback?authCode=…&userId=…`; the server confirms it by POSTing
+`{"checkSum": SHA-256(userId + authCode + API secret)}` to Alice Blue's `vendor/getUserDetails`, and lets you in only
+if the returned client ID is in `ALICEBLUE_ALLOWED_IDS`. The sign-in must finish within 10 minutes in the browser
+that started it. The Alice Blue session is kept in the server's memory only (never on disk or in logs), so the site
+can trade for you (next section); it's gone after a restart or a **Disconnect**. Failed tries count towards the same
+lockout as wrong passwords.
+
+**Setup (once):**
+1. Sign in at https://a3.aliceblueonline.com/ → **My Apps** → **Create New App**.
+2. Set the app's **Redirect URL** to `https://sowmax-scanner.onrender.com/auth/aliceblue/callback` and save.
+   Copy the **App Code** and **API Secret** it shows.
+3. On Render → **Environment**, add:
+   - `ALICEBLUE_APP_CODE` = the App Code
+   - `ALICEBLUE_API_SECRET` = the API Secret (keep it secret; never paste it in chats or commit it)
+   - `ALICEBLUE_ALLOWED_IDS` = your Alice Blue client ID (comma-separate several, e.g. `AB1234,AB5678`)
+4. Save, rebuild and deploy. The button appears only when all three are set.
+
+| Problem | Fix |
+|---|---|
+| No Alice Blue button | One of the three settings above is missing on Render. |
+| "Alice Blue sign-in failed: …" | The message is Alice Blue's (e.g. invalid auth code, API key expired). Check the App Code / API Secret, and that the Redirect URL matches exactly. |
+| "This Alice Blue account isn't allowed" | Add that client ID to `ALICEBLUE_ALLOWED_IDS`. |
+| "That Alice Blue sign-in expired" | Start again from the site's button (not a bookmark of Alice Blue's page), and finish within 10 minutes. |
+
+### Trading with Alice Blue (Buy button)
+The top bar shows **Connect Alice Blue** (or **Alice Blue · your client ID** once connected). Click it for the
+Alice Blue panel: connection, the home order agent, trading on/off, funds, today's positions, and the orders placed
+from this site with **Cancel** / **Exit now**.
+
+**Buying:** a **Buy on Alice Blue** button appears on
+- an **Intraday** stock's drawer (long setups only, live scan, not the time machine), and
+- **Index Intraday** Strong buy / Buy strikes (live scan only).
+
+It opens an order screen with the quantity (from your position-size settings, in whole lots for options, cut down to
+fit the order limit), Limit or Market, the order value, stop-loss, target, loss if stopped, the margin Alice Blue
+needs and your cash. **Place BUY order** asks once more, then sends a real **INTRADAY BUY**. When it fills, the site
+places a **stop-loss SELL** (SL order: trigger at the plan's stop, limit 1% below for stocks / 3% for options) for the
+filled quantity. The target is shown but not placed; book it yourself or use **Exit now** (cancels the stop, sells at
+market). Alice Blue squares off intraday positions near the close as usual.
+
+**Why a home order agent?** From 1 April 2026 SEBI requires API orders to come from a **static IP registered with the
+broker**. Render's servers share IPs, so orders go out from your computer instead: `home_agent.py` runs on your Mac,
+asks the site for work, and makes the Alice Blue call from your home static IP. It only makes the calls on its
+allow-list (place / cancel / order book / positions / funds / margin), only INTRADAY, and refuses buys above its own
+limit. Without the agent running, the site can't trade.
+
+**Setup (once):**
+1. Do the Alice Blue login setup above and connect.
+2. Register your **home static IP** with Alice Blue (their API / My Apps page). `./run_agent.sh` prints your public IP
+   when it starts; that's the one to register.
+3. Make a long random token, e.g. `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+4. On Render → **Environment**: `AGENT_TOKEN` = the token, `TRADING_ENABLED` = `1`, and optionally
+   `MAX_ORDER_VALUE` (₹ per order, default 50000).
+5. On your Mac, in this folder's `.env` (never committed): `SITE_URL=https://sowmax-scanner.onrender.com`,
+   `AGENT_TOKEN=` the same token, and optionally `AGENT_MAX_ORDER_VALUE` (default 50000).
+6. Each trading day: start `./run_agent.sh` (keep the window open), then click **Connect Alice Blue** on the site.
+7. **Try it first with 1 share** of a cheap stock and check it in the Alice Blue app: the buy, then the stop-loss.
+
+**Safety checks:** trading is off until `TRADING_ENABLED=1`; orders only 9:15–15:15 on market days; a per-order value
+limit on the site and on the agent; each order screen works once and expires after 3 minutes; a Limit price must be
+within 5% of the screen's price and above the stop; requests must come from the site's own pages. Every order is
+logged in `data/orders.log` (site) and `data/agent.log` (agent), without the session token.
+
+| Problem | Fix |
+|---|---|
+| No Connect button | Alice Blue login isn't set up (see above). |
+| "The home order agent isn't running" | Start `./run_agent.sh` on your Mac; check `SITE_URL` and `AGENT_TOKEN` in `.env`. The agent stops on a wrong token. |
+| Orders rejected for the IP | Register the IP `run_agent.sh` prints with Alice Blue. |
+| "Alice Blue session expired" / not connected | Click **Connect Alice Blue** again. Sessions end daily and after a site restart or deploy. |
+| Every call fails with 401 | Alice Blue's docs don't say how to send the session; the agent uses `Bearer <session>`. Try `AB_AUTH_FORMAT={session}` (no "Bearer") in the Mac's `.env`, then restart the agent. |
+| "No answer from the home agent in time" | The order may still have gone through: check the Alice Blue order book before trying again. |
+
 ## "Scanning…" pop-up
 When a scan (Intraday, Swing, SMC, or the time machine's first download) makes you wait more than a second, a
 pop-up says **"Scanning is in progress"** with what's being scanned, a progress bar, the **time remaining**, the time

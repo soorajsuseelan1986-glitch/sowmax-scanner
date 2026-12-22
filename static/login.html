@@ -28,6 +28,14 @@
       color: var(--on-brand); background: var(--brand-grad); border: 0; border-radius: 11px; cursor: pointer; }
     .login-card button:hover { filter: brightness(1.06); }
     .login-card .quote { margin: 22px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; text-align: center; cursor: default; }
+    .login-card .or { display: flex; align-items: center; gap: 10px; margin: 18px 0 0; color: var(--muted); font-size: 12.5px; }
+    .login-card .or::before, .login-card .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+    .ab-btn { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; padding: 11px;
+      font-size: 15px; font-weight: 700; color: var(--text); text-decoration: none; background: var(--panel-2);
+      border: 1px solid var(--line); border-radius: 11px; }
+    .ab-btn:hover { border-color: #1f6feb; }
+    .ab-logo { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: #1f6feb;
+      color: #fff; font-size: 13px; font-weight: 800; }
     .login-card .err { margin: 0 0 6px; padding: 10px 12px; font-size: 13.5px; color: var(--down);
       background: var(--down-bg); border: 1px solid var(--down-line); border-radius: 10px; }
   </style>
@@ -51,6 +59,7 @@
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
       <button type="submit">Sign in</button>
+      {{broker}}
       <figure class="quote" id="quote"><blockquote></blockquote><figcaption></figcaption></figure>
     </form>
   </main>

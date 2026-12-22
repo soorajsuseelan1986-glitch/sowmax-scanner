@@ -56,7 +56,23 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),  # HTTPS-only cookie on Render
 )
-PUBLIC_PATHS = {"/login", "/style.css", "/quotes.js"}  # quotes also show on the sign-in page
+PUBLIC_PATHS = {"/login", "/style.css", "/quotes.js",  # quotes also show on the sign-in page
+                "/login/aliceblue", "/auth/aliceblue/callback",
+                "/api/agent/poll", "/api/agent/result"}  # the home order agent uses AGENT_TOKEN, not a cookie
+
+# ---- Sign in with Alice Blue (ANT API, redirect flow) ---------------------------
+# The user is sent to Alice Blue, signs in there, and comes back to /auth/aliceblue/callback?authCode=..&userId=..
+# The server confirms it with Alice Blue (checksum = SHA-256 of userId + authCode + API secret) and lets in only
+# the client IDs listed in ALICEBLUE_ALLOWED_IDS. Sign-in only: the Alice Blue session token isn't kept.
+ALICE_APP_CODE = os.environ.get("ALICEBLUE_APP_CODE", "").strip()
+ALICE_API_SECRET = os.environ.get("ALICEBLUE_API_SECRET", "").strip()
+ALICE_ALLOWED = {x.strip().upper() for x in os.environ.get("ALICEBLUE_ALLOWED_IDS", "").split(",") if x.strip()}
+ALICE_LOGIN_URL = "https://ant.aliceblueonline.com/?appcode="
+ALICE_USER_URL = "https://a3.aliceblueonline.com/open-api/od/v1/vendor/getUserDetails"
+
+
+def alice_ready():
+    return bool(ALICE_APP_CODE and ALICE_API_SECRET and ALICE_ALLOWED)
 LOGIN_HTML = (Path(__file__).parent / "static" / "login.html").read_text()
 
 
@@ -114,7 +130,9 @@ def _login_page(error="", status=200):
         error = "Login isn't set up yet. Set APP_USERNAME and APP_PASSWORD on the server."
     msg = f'<p class="err">{escape(error)}</p>' if error else ""
     nxt = escape(_safe_next(request.values.get("next")))
-    return LOGIN_HTML.replace("{{error}}", msg).replace("{{next}}", nxt), status
+    broker = (f'<div class="or"><span>or</span></div><a class="ab-btn" href="/login/aliceblue?next={quote(_safe_next(request.values.get("next")))}">'
+              '<span class="ab-logo">A</span>Login with Alice Blue</a>') if alice_ready() else ""
+    return LOGIN_HTML.replace("{{error}}", msg).replace("{{next}}", nxt).replace("{{broker}}", broker), status
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -138,6 +156,156 @@ def login():
     session.permanent = True
     session["user"] = user
     return redirect(_safe_next(request.form.get("next")))
+
+
+@app.get("/login/aliceblue")
+def login_aliceblue():
+    """Send the browser to Alice Blue's sign-in page."""
+    if not alice_ready():
+        return _login_page("Alice Blue sign-in isn't set up on the server yet.", 503)
+    session["ab_next"] = _safe_next(request.args.get("next"))
+    session["ab_started"] = time.time()  # the callback must follow within 10 minutes, in this browser
+    return redirect(ALICE_LOGIN_URL + quote(ALICE_APP_CODE))
+
+
+def _alice_user(user_id, auth_code):
+    """Ask Alice Blue who signed in. Returns (response dict or None, error text)."""
+    import hashlib
+    import requests as rq
+    last = "Alice Blue didn't confirm the sign-in."
+    for uid in dict.fromkeys([user_id, user_id.upper()]):  # the docs don't say whether the ID is upper-cased
+        check = hashlib.sha256((uid + auth_code + ALICE_API_SECRET).encode()).hexdigest()
+        try:
+            r = rq.post(ALICE_USER_URL, json={"checkSum": check}, timeout=15)
+            j = r.json()
+        except Exception as e:
+            print("alice blue getUserDetails failed:", type(e).__name__, e)
+            return None, "Couldn't reach Alice Blue. Try again in a minute."
+        if str(j.get("stat", "")).lower() == "ok":
+            return j, ""
+        last = j.get("emsg") or last
+        print("alice blue sign-in refused:", j.get("stat"), last)
+    return None, last
+
+
+@app.get("/auth/aliceblue/callback")
+def aliceblue_callback():
+    ip = _client_ip()
+    wait = _lockout_left(ip)
+    if wait > 0:
+        return _login_page(f"Too many failed sign-ins. Try again in {max(1, round(wait / 60))} minutes.", 429)
+    if not alice_ready():
+        return _login_page("Alice Blue sign-in isn't set up on the server yet.", 503)
+    user_id = (request.args.get("userId") or "").strip()
+    auth_code = (request.args.get("authCode") or "").strip()
+    started = session.get("ab_started") or 0
+    if not (user_id and auth_code):
+        return _login_page("Alice Blue didn't send a sign-in code back. Please try again.", 400)
+    if time.time() - started > 600:  # only finish a sign-in this browser started, and recently
+        return _login_page("That Alice Blue sign-in expired. Click Login with Alice Blue again.", 400)
+    info, err = _alice_user(user_id, auth_code)
+    if not info:
+        _note_failure(ip)
+        return _login_page(f"Alice Blue sign-in failed: {err}", 401)
+    client = str(info.get("clientId") or user_id).upper()
+    if client not in ALICE_ALLOWED and user_id.upper() not in ALICE_ALLOWED:
+        _note_failure(ip)
+        print("alice blue sign-in by a client ID that isn't allowed:", client)
+        return _login_page("This Alice Blue account isn't allowed to use this site.", 403)
+    nxt = session.get("ab_next") or "/"
+    was = session.get("user")
+    session.clear()
+    session.permanent = True
+    session["user"] = was or f"aliceblue:{client}"
+    import broker
+    if info.get("userSession"):
+        broker.connect(client, info["userSession"])  # kept in server memory only, for trading via the home agent
+    print("signed in with Alice Blue:", client)
+    return redirect(_safe_next(nxt))
+
+
+# ---- Trading through Alice Blue (orders go out via the home order agent) ------------
+
+def _agent_auth():
+    import broker
+    got = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    return bool(broker.AGENT_TOKEN) and len(broker.AGENT_TOKEN) >= 24 and hmac.compare_digest(got.encode(), broker.AGENT_TOKEN.encode())
+
+
+@app.post("/api/agent/poll")
+def agent_poll():
+    import broker
+    if not _agent_auth():
+        return jsonify({"error": "bad agent token"}), 401
+    return jsonify({"job": broker.agent_poll(request.get_json(silent=True) or {})})
+
+
+@app.post("/api/agent/result")
+def agent_result():
+    import broker
+    if not _agent_auth():
+        return jsonify({"error": "bad agent token"}), 401
+    d = request.get_json(silent=True) or {}
+    broker.agent_result(str(d.get("id", "")), d.get("result") or {})
+    return jsonify({"ok": True})
+
+
+def _same_site():
+    """Order calls must come from this site's own page (blocks cross-site form posts)."""
+    origin = request.headers.get("Origin")
+    return request.headers.get("X-Sowmax") == "1" and (not origin or origin.rstrip("/") == request.host_url.rstrip("/"))
+
+
+def _broker_call(fn):
+    import broker
+    if not _same_site():
+        return jsonify({"error": "Refused: not from this site."}), 403
+    try:
+        return jsonify(fn(broker, request.get_json(silent=True) or {}))
+    except broker.BrokerError as e:
+        return jsonify({"error": str(e)}), 400
+    except (KeyError, ValueError, TypeError) as e:
+        return jsonify({"error": f"Bad request: {e}"}), 400
+    except Exception as e:
+        print("broker failed:", type(e).__name__, e)
+        return jsonify({"error": f"Something went wrong: {type(e).__name__}. Check Alice Blue before retrying."}), 500
+
+
+@app.get("/api/broker/status")
+def broker_status():
+    import broker
+    return jsonify({**broker.status(), "orders": broker.orders(), "alice_login": alice_ready()})
+
+
+@app.get("/api/broker/account")
+def broker_account():
+    import broker
+    return jsonify(broker.account())
+
+
+@app.post("/api/broker/preview")
+def broker_preview():
+    return _broker_call(lambda b, d: b.preview(d))
+
+
+@app.post("/api/broker/order")
+def broker_order():
+    return _broker_call(lambda b, d: b.place(d["ticket_id"], d["qty"], d.get("order_type", "LIMIT"), d.get("price", 0)))
+
+
+@app.post("/api/broker/cancel")
+def broker_cancel():
+    return _broker_call(lambda b, d: b.cancel(d["id"]))
+
+
+@app.post("/api/broker/exit")
+def broker_exit():
+    return _broker_call(lambda b, d: b.exit_now(d["id"]))
+
+
+@app.post("/api/broker/disconnect")
+def broker_disconnect():
+    return _broker_call(lambda b, d: (b.disconnect(), {"ok": True})[1])
 
 
 @app.route("/logout", methods=["GET", "POST"])

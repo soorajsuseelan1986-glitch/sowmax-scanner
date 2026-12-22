@@ -19,3 +19,15 @@ services:
         sync: false
       - key: GROWW_TOTP_SECRET
         sync: false
+      - key: ALICEBLUE_APP_CODE     # Alice Blue login + trading (see README)
+        sync: false
+      - key: ALICEBLUE_API_SECRET
+        sync: false
+      - key: ALICEBLUE_ALLOWED_IDS
+        sync: false
+      - key: AGENT_TOKEN            # shared with home_agent.py on your computer
+        sync: false
+      - key: TRADING_ENABLED        # 1 to allow real orders
+        sync: false
+      - key: MAX_ORDER_VALUE
+        sync: false
