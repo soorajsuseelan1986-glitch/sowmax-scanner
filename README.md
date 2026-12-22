@@ -8,6 +8,9 @@ strikes and says which one is a **Strong buy**, a **Magic Indicator** that sugge
 (the chart viewer is still at `/?mode=chart`). The Intraday tab also shows a live 5-min **market chart** of the index.
 The Intraday, Index Intraday and Options Strategy tabs each have a **Time machine**: replay the scan or the plan at
 any time of day and see whether it hit its target or stop.
+You can also **sign in with Alice Blue**, **connect your Alice Blue account**, and **buy** an intraday stock or an
+index option straight from the scan. The site places the stop-loss after the buy fills. See
+[Trading with Alice Blue](#trading-with-alice-blue-buy-button).
 
 - **Live site:** https://sowmax-scanner.onrender.com (sign-in required)
 - **Code:** https://github.com/soorajsuseelan1986-glitch/sowmax-scanner
@@ -31,6 +34,8 @@ For personal use: education and finding trade ideas, **not investment advice**.
    ./run.sh   # creates .venv on first run, loads .env, starts the server, opens the browser
    ```
    Then open http://127.0.0.1:5000 and sign in.
+3. To trade through Alice Blue, also start the home order agent: `./run_agent.sh`
+   (see [Trading with Alice Blue](#trading-with-alice-blue-buy-button)).
 
 ## Deploy (Render)
 The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml).
@@ -67,6 +72,12 @@ The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml
 | `YF_WORKERS` | optional | How many stocks are fetched from Yahoo at the same time (default `24`). Lower it (e.g. `8`) if Yahoo starts refusing requests |
 | `GROWW_WORKERS` | optional | How many Groww calls run at the same time (default `12`; still about 8 a second). Lower it (e.g. `8`) if stocks show as failed on Groww |
 | `WARM_UP` | optional | `0` turns off the cache warm-up after a restart (default `1`) |
+| `ALICEBLUE_APP_CODE` | optional | Alice Blue app code: turns on **Login with Alice Blue** and **Connect Alice Blue** |
+| `ALICEBLUE_API_SECRET` | optional | Alice Blue API secret (keep it secret) |
+| `ALICEBLUE_ALLOWED_IDS` | optional | Alice Blue client IDs allowed in, comma-separated |
+| `AGENT_TOKEN` | optional | Shared secret for the home order agent (24+ characters; same value in the Mac's `.env`) |
+| `TRADING_ENABLED` | optional | `1` allows real Alice Blue orders (default off) |
+| `MAX_ORDER_VALUE` | optional | Largest order value in ₹ (default `50000`) |
 
 Never put these values in the code: the GitHub repo is public. After changing them, click **Save, rebuild, and deploy**.
 
@@ -708,6 +719,8 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 - Options Strategy: `/?mode=options` (data: `/api/strategy`; paper-trade prices: POST `/api/strategy/value`)
 - Options Strategy time machine: `/?mode=options&date=2026-12-10&at=09:30` (data: `/api/strategy?date=2026-12-10&time=09:30`)
 - Magic chart full-screen in its own tab: `/?mode=magic&index=NIFTY&full=1`
+- Alice Blue sign-in / connect: `/login/aliceblue` (back to a page: `/login/aliceblue?next=/?mode=idxopt`)
+- Trading status (connection, agent, trading on/off, orders): `/api/broker/status`; funds and positions: `/api/broker/account`
 
 ## Project files
 | File | What it does |
@@ -725,6 +738,8 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 | `strategy.py` | Options Strategy: market view, strategy choice, strikes, payoff, risk-reward, chance of profit; time machine (plan at a past time + what happened after); paper-trade pricing and expiry settlement; optional Claude write-up |
 | `feeds.py` | Picks the active data feed (Groww, else Yahoo) |
 | `groww_data.py` | Groww Trade API client |
+| `broker.py` | Alice Blue trading: instrument lookup (contract master), order screen, order placing, automatic stop-loss after the fill, cancel / exit, order log |
+| `home_agent.py` | Home order agent: runs on your Mac and makes the Alice Blue calls from your registered static IP (`./run_agent.sh` starts it) |
 | `universe.py` | Loads the stock lists and company names from `data/`; index tickers; chart viewer index names (`CHART_INDICES`) |
 | `data/*.csv` | NSE's official Nifty 50 / Next 50 / 500 member files |
 | `data/fundamentals.json` | Fundamentals snapshot for the Nifty 500 (from Yahoo) |
@@ -830,6 +845,10 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Paper trades are missing | They're saved in the browser you used (phone and laptop keep separate lists). Clearing site data or private / incognito windows also remove them. |
 | A paper trade closed well past its stop or target | Target and stop are checked only when the page refreshes. Keep the tab open with **Auto** on to check every 2 minutes. |
 | Options Strategy: two different ratios | **Max reward : max risk** = best vs worst case if held to expiry. **Planned target : stop** = what you make at the target vs lose at the stop. Both are correct. |
+| No **Buy on Alice Blue** button | It shows only when Alice Blue is set up on Render, on live scans (not the time machine), for Intraday long setups and Index Intraday Strong buy / Buy strikes. |
+| Order screen: Place BUY order is greyed out | Read the red list on the screen: e.g. not connected, agent not running, trading off, after 15:15, or over the order limit. |
+| Connected this morning but now "not connected" | The site restarted (deploy, or Render's free plan waking up). Click **Connect Alice Blue** again. |
+| Other Alice Blue problems | See the table under [Trading with Alice Blue](#trading-with-alice-blue-buy-button). |
 | Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo (only works when the update changed the CSS; `app.js` and the pages need a login). For other updates, check that the newest commit shows **Deployed** in Render's Events tab or on GitHub (repo page → Deployments). |
 | Scans got slower, or many stocks show as failed (Yahoo) | Yahoo may be limiting how many requests come in at once. Set `YF_WORKERS=8` on Render (Environment) and redeploy. |
 | Intraday shows no A+ setups | Normal much of the day: A+ needs 10:00 – 13:00, Nifty scoring ±4 or more the same way, 1.5× volume and price within 2 ATR of VWAP. Open a stock's drawer to see which A+ checks it misses. |
