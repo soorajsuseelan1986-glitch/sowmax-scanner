@@ -6,3 +6,4 @@ waitress==3.0.2
 pyotp==2.9.0
 requests>=2.31
 anthropic>=0.40
+smartmoneyconcepts==0.0.27

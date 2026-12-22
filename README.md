@@ -497,6 +497,30 @@ Stop = just beyond the nearest order block (or last swing), within 0.5–3 ATR. 
 equal highs/lows (EQH/EQL) and the 50% equilibrium line. It's on by default in the SMC tab and off in the others.
 Cache: 2 minutes (10 minutes for Nifty 500). A Nifty 500 SMC scan downloads 60 days of 15-min candles per stock.
 
+### Second engine: smart-money-concepts (GitHub)
+A switch under the SMC tab picks the engine: **⚙ Sowmax engine** (`smc.py`, above) or **★ smart-money-concepts**,
+the open-source library [joshyattridge/smart-money-concepts](https://github.com/joshyattridge/smart-money-concepts)
+(MIT, `pip install smartmoneyconcepts`), wired in by [`smc_lib.py`](smc_lib.py). The choice is remembered;
+`/?mode=smc&engine=lib` opens it directly (data: `/api/scan/smclib?universe=nifty50`; chart: `/api/chart/ITC?tf=15m&engine=lib`).
+The library finds the swings (5 candles each side, highs and lows alternate), BOS / CHoCH (from the last four
+swings, confirmed by a close), order blocks (lowest / highest candle before the break, used up by a wick through),
+FVGs and liquidity (swing highs / lows within 1% of the chart's range). The same 7 checks, score, plan and chart layer
+sit on top. Changes in `smc_lib.py`: the library's filler swings on the first and last candle are dropped (the last
+candle isn't a confirmed swing); an FVG stays open until a close beyond its far side (the library closes it on the
+first touch); each order block's break candle is worked out for the retest check. Both engines read the same candles.
+
+How they compare (Nifty 50, 22 Dec 2026): the library reacts more slowly (median last break 23 candles old vs 6), so
+on a bounce it can still read bearish; the two agree on 18 of 50 signals. Backtest, last 15 trading days, signals at
+11:00 and 13:00, own stop and 2R target, closed by 15:15, after 0.08% costs:
+
+| Engine | Trades | Win | Average | Strong signals only |
+|---|---|---|---|---|
+| Sowmax | 814 | 43% | −0.13R | 46 trades, 52% win, −0.05R |
+| smart-money-concepts | 745 | 41% | −0.13R | 50 trades, 50% win, −0.02R |
+
+Neither makes money as a same-day trade; only the Strong signals are near break-even. The library's equal highs /
+lows show on most stocks (its 1%-of-range rule is loose). Settings: `LENGTH`, `LIQ_RANGE` in `smc_lib.py`.
+
 ## Index Intraday (NIFTY option scanner)
 The tab after SMC. It scans the **nearest-expiry option strikes** of NIFTY 50 (or BANK NIFTY / SENSEX): ATM ± 4
 strikes, **CE and PE**, 18 contracts, on 5-min candles, and says which ones are a **Strong buy** for an intraday
@@ -732,6 +756,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 | `backtest.py` | Intraday backtest over the last month: trades in R after costs, tables by stop width, signal, time, side, tag |
 | `reversal.py` | Swing reversal scan (buy setups only): stretched stocks showing signs of turning up, with a buy-above trigger |
 | `fundamentals.py` | Fundamental score 0–100 (profit, ROE, debt, growth, cash flow, P/E) from Yahoo; `python fundamentals.py` rebuilds `data/fundamentals.json` |
+| `smc_lib.py` | SMC tab's second engine: the smart-money-concepts library's output in `smc.py`'s shape |
 | `smc.py` | Smart Money Concepts engine: structure, order blocks, FVGs, liquidity, key levels; works on any timeframe; SMC scan, chart layer and the chart viewer's SMC output |
 | `optscan.py` | Index Intraday: grades the nearest-expiry CE/PE strikes around ATM for an intraday option buy |
 | `magic.py` | Magic Indicator, strike selection, Black-Scholes, live option pricing |

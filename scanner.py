@@ -636,6 +636,13 @@ def scan_smc_one(sym, df):
     return smc.scan_smc_one(sym, df)
 
 
+def scan_smclib_one(sym, df):
+    """SMC tab with the open-source smart-money-concepts library as the engine (smc_lib.py)."""
+    import smc
+    import smc_lib
+    return smc.scan_smc_one(sym, df, engine=smc_lib)
+
+
 def scan_reversal_one(sym, df):
     import reversal  # imported here: reversal uses helpers from this module
     return reversal.scan_reversal_one(sym, df)
@@ -647,20 +654,22 @@ def scan_reversal_one(sym, df):
 
 _cache = {}
 _lock = threading.Lock()
-CACHE_TTL = {"intraday": 60, "swing": 900, "smc": 120, "reversal": 900}
-MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600, "smc": 30 * 60, "reversal": 6 * 3600}  # older than this -> make the user wait for fresh data
+CACHE_TTL = {"intraday": 60, "swing": 900, "smc": 120, "smclib": 120, "reversal": 900}
+MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600, "smc": 30 * 60, "smclib": 30 * 60, "reversal": 6 * 3600}  # older than this -> make the user wait for fresh data
 BIG_UNIVERSE, BIG_TTL_FACTOR = 150, 5  # e.g. Nifty 500: refresh 5x less often so it doesn't hog the server
 _refreshing = set()
 _raw_cache = {}  # (mode, universe) -> (time, {ticker: candles}) from the last scan
 CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", scan_swing_one),
-          "smc": ("60d", "15m", scan_smc_one), "reversal": ("2y", "1d", scan_reversal_one)}
-SHARE_DATA = {"reversal": "swing", "swing": "reversal"}  # same daily candles: reuse the other scan's download
+          "smc": ("60d", "15m", scan_smc_one), "smclib": ("60d", "15m", scan_smclib_one),
+          "reversal": ("2y", "1d", scan_reversal_one)}
+# same candles: reuse the other scan's download (Swing / Reversal: daily; the two SMC engines: 15-min)
+SHARE_DATA = {"reversal": "swing", "swing": "reversal", "smc": "smclib", "smclib": "smc"}
 
 
 # Scan progress for the "scanning…" pop-up: key -> {state, since, done, total, expected, phase}
 _progress = {}
 _last_elapsed = {}  # key -> seconds the last scan took, for the time-remaining estimate
-SEC_PER_STOCK = {"intraday": 0.04, "swing": 0.04, "smc": 0.05, "reversal": 0.04, "backtest": 1.0}  # first-scan guess; real times replace it
+SEC_PER_STOCK = {"intraday": 0.04, "swing": 0.04, "smc": 0.05, "smclib": 0.08, "reversal": 0.04, "backtest": 1.0}  # first-scan guess; real times replace it
 
 
 def _expected(mode, universe):
@@ -913,18 +922,20 @@ _chart_cache = {}
 _chart_lock = threading.Lock()
 
 
-def chart_data(symbol, tf="1d"):
-    """Chart payload, cached briefly (30 s intraday, 5 min daily/weekly) so reopening a chart is instant."""
+def chart_data(symbol, tf="1d", engine=None):
+    """Chart payload, cached briefly (30 s intraday, 5 min daily/weekly) so reopening a chart is instant.
+    engine="lib": the SMC layer comes from the smart-money-concepts library instead of smc.py."""
     from universe import chart_ticker
     if tf not in TIMEFRAMES:
         tf = "1d"
     symbol = chart_ticker(symbol)[0]
-    key, ttl = (symbol, tf), (30 if TIMEFRAMES[tf][3] else 300)
+    engine = "lib" if engine == "lib" else None
+    key, ttl = (symbol, tf, engine), (30 if TIMEFRAMES[tf][3] else 300)
     with _chart_lock:
         hit = _chart_cache.get(key)
         if hit and time.time() - hit[0] < ttl:
             return hit[1]
-    data = _chart_data(symbol, tf)
+    data = _chart_data(symbol, tf, engine)
     if data:
         with _chart_lock:
             if len(_chart_cache) > 300:  # keep memory bounded
@@ -966,7 +977,7 @@ def smc_report(symbol, tf="15m"):
     return r
 
 
-def _chart_data(symbol, tf):
+def _chart_data(symbol, tf, engine=None):
     interval, period, label, intraday = TIMEFRAMES[tf]
     symbol, df = _chart_frame(symbol, tf, max_age=5)
     if df is None or df.empty:
@@ -1026,7 +1037,11 @@ def _chart_data(symbol, tf):
 
     import smc
     try:
-        smc_layer = smc.chart_overlay(df, ts)
+        if engine == "lib":
+            import smc_lib
+            smc_layer = smc.chart_overlay(df, ts, engine=smc_lib)
+        else:
+            smc_layer = smc.chart_overlay(df, ts)
     except Exception as e:  # never lose the chart because of the SMC layer
         print(f"smc overlay {symbol} {tf}: {e}")
         smc_layer = None

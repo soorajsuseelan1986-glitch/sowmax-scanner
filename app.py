@@ -340,7 +340,7 @@ def universes():
 
 @app.get("/api/scan/<mode>")
 def scan(mode):
-    if mode not in ("intraday", "swing", "smc", "reversal"):
+    if mode not in ("intraday", "swing", "smc", "smclib", "reversal"):
         abort(404)
     universe = request.args.get("universe", "nifty50")
     if universe not in UNIVERSES:
@@ -352,7 +352,7 @@ def scan(mode):
 def scan_progress():
     """Progress of a scan being computed, for the "scanning…" pop-up."""
     mode, universe = request.args.get("mode", "intraday"), request.args.get("universe", "nifty50")
-    if mode not in ("intraday", "swing", "smc", "reversal", "backtest") or universe not in UNIVERSES:
+    if mode not in ("intraday", "swing", "smc", "smclib", "reversal", "backtest") or universe not in UNIVERSES:
         abort(400)
     return jsonify(scanner.progress(mode, universe))
 
@@ -442,7 +442,7 @@ def chain_debug(key):
 @app.get("/api/chart/<path:symbol>")
 def chart(symbol):
     tf = request.args.get("tf") or ("5m" if request.args.get("mode") == "intraday" else "1d")
-    data = chart_data(symbol.upper(), tf)
+    data = chart_data(symbol.upper(), tf, request.args.get("engine"))
     if not data:
         abort(404)
     return jsonify(data)

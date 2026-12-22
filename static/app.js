@@ -137,6 +137,18 @@ function tagsCell(x) {
 // ---------- "scanning…" pop-up ----------
 // Shown when a scan makes you wait more than a second: what's scanning, progress, time left, next auto-refresh.
 const sm = { timer: null, poll: null, hidden: false, t0: 0, key: null };
+// SMC tab engine: "sowmax" (smc.py) or "lib" (github.com/joshyattridge/smart-money-concepts via smc_lib.py)
+let smcEngine = (() => { try { return localStorage.getItem("smcEngine") === "lib" ? "lib" : "sowmax"; } catch { return "sowmax"; } })();
+const smcLib = () => state.mode === "smc" && smcEngine === "lib";
+const scanMode = () => (smcLib() ? "smclib" : state.mode);
+const SMC_NOTE = {
+  sowmax: "Our own rules: 3-candle swings, BOS / CHoCH on a close beyond the last swing, order block = last opposite candle before the break.",
+  lib: `Open-source <a href="https://github.com/joshyattridge/smart-money-concepts" target="_blank" rel="noopener">smart-money-concepts</a> library (MIT): 5-candle swings, BOS / CHoCH from the last four swings, order block = lowest / highest candle before the break, liquidity = equal highs / lows. Same checks and plan on top.`,
+};
+function renderSmcSub() {
+  $$("#smcSub [data-e]").forEach((x) => x.classList.toggle("on", x.dataset.e === smcEngine));
+  $("#smcSubNote").innerHTML = SMC_NOTE[smcEngine];
+}
 const MODE_TXT = { intraday: "Intraday", swing: "Swing", smc: "SMC", reversal: "Swing reversal", backtest: "Backtest" };
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)}s`);
 
@@ -213,14 +225,14 @@ async function load(force = false, quiet = false, retry = 0) {
     btn.querySelector("span").textContent = "Scanning…";
     $("#loading").hidden = false;
     const rpl = state.mode === "intraday" && state.replay;
-    scanModalStart(state.mode, rpl ? `Time machine ${rpl.time}` : `${MODE_TXT[state.mode]} scan`);
+    scanModalStart(scanMode(), rpl ? `Time machine ${rpl.time}` : `${MODE_TXT[state.mode]} scan`);
   }
   const want = { mode: state.mode, universe: state.universe, replay: !!(state.mode === "intraday" && state.replay) };
   try {
     const rp = want.replay && state.replay;
     const r = await fetch(rp
       ? `/api/replay?universe=${state.universe}&time=${rp.time}${rp.date ? `&date=${rp.date}` : ""}`
-      : `/api/scan/${state.mode}?universe=${state.universe}${force ? "&force=1" : ""}`);
+      : `/api/scan/${scanMode()}?universe=${state.universe}${force ? "&force=1" : ""}`);
     if (r.status === 401) {  // signed out (e.g. the login expired): go and log in again
       location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
       return;
@@ -228,7 +240,7 @@ async function load(force = false, quiet = false, retry = 0) {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const d = await r.json();
     if (!d || !Array.isArray(d.results)) throw new Error(d && d.error ? d.error : "the server sent no results");
-    if (d.mode !== state.mode || d.universe !== state.universe || !!d.replay !== !!(state.mode === "intraday" && state.replay)) return; // changed mid-request
+    if (d.mode !== scanMode() || d.universe !== state.universe || !!d.replay !== !!(state.mode === "intraday" && state.replay)) return; // changed mid-request
     if (d.replay) state.replay = { date: d.replay.date, time: d.replay.time };
     state.data = d;
     renderAll();
@@ -247,7 +259,7 @@ async function load(force = false, quiet = false, retry = 0) {
     }
     if (!quiet && same) {
       $("#foot").textContent = `Scan failed: ${e.message}. Press Scan now to try again.`;
-      const shown = state.data && state.data.mode === state.mode && state.data.universe === state.universe;
+      const shown = state.data && state.data.mode === scanMode() && state.data.universe === state.universe;
       if (!shown) showEmpty(`The scan didn't finish (${e.message}). Press <b>Scan now</b> to try again.`);
     }
   } finally {
@@ -842,7 +854,7 @@ function openDrawer(sym) {
   if (!x) return;
   $("#dAv").outerHTML = `<span class="avatar lg" id="dAv" style="--h:${hue(sym)}">${initials(sym)}</span>`;
   $("#dSym").textContent = sym;
-  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: `Intraday scan (5 min)${x.since ? ` · ${x.signal} since ${x.since}` : ""}`, swing: "Swing scan (daily)", smc: "SMC scan (15 min)", reversal: `Swing reversal (daily)${x.stage ? " · " + x.stage : ""}` }[state.mode]}</span>`;
+  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: `Intraday scan (5 min)${x.since ? ` · ${x.signal} since ${x.since}` : ""}`, swing: "Swing scan (daily)", smc: `SMC scan (15 min · ${smcLib() ? "smart-money-concepts library" : "Sowmax engine"})`, reversal: `Swing reversal (daily)${x.stage ? " · " + x.stage : ""}` }[state.mode]}</span>`;
   $("#dPrice").innerHTML = `<span class="num">₹${fmt(x.ltp)}</span>${chgPill(x.chg)}`;
   $("#dChecks").innerHTML = x.checks.map((c) => {
     const k = c.v > 0 ? "u" : c.v < 0 ? "d" : "z";
@@ -944,7 +956,8 @@ async function drawChart(sym, x) {
   current = { sym, x };
   renderChartControls();
   const tf = prefs.tf[state.mode];
-  const key = `${sym}|${tf}`;
+  const eng = smcLib() ? "&engine=lib" : "";
+  const key = `${sym}|${tf}${eng}`;
   const el = $("#chart");
   if (state.chart) { state.chart.remove(); state.chart = null; }
   $("#ohlc").innerHTML = "";
@@ -952,7 +965,7 @@ async function drawChart(sym, x) {
   if (!d || Date.now() - d._t > (tf === "1d" || tf === "1wk" ? 600e3 : 60e3)) {
     el.innerHTML = `<div class="loading"><div class="spinner"></div><span>Loading ${TF_LABEL[tf]} chart…</span></div>`;
     try {
-      const r = await fetch(`/api/chart/${encodeURIComponent(sym)}?tf=${tf}`);
+      const r = await fetch(`/api/chart/${encodeURIComponent(sym)}?tf=${tf}${eng}`);
       if (!r.ok) throw new Error();
       d = await r.json();
       d._t = Date.now();
@@ -2259,6 +2272,8 @@ function setMode(mode) {
   state.mode = mode;
   $$(".mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === (mode === "reversal" ? "swing" : mode)));
   $("#swingSub").hidden = !["swing", "reversal"].includes(mode);
+  $("#smcSub").hidden = mode !== "smc";
+  if (mode === "smc") renderSmcSub();
   // Chart tab has its own controls: hide Scan now / Auto there; Magic's button just refreshes
   $("#refresh").hidden = mode === "chart";
   $(".actions .toggle").hidden = mode === "chart";
@@ -2320,6 +2335,18 @@ function bind() {
     if (!tr) return;
     io.open = io.open === tr.dataset.s ? null : tr.dataset.s;
     renderIdxOpt();
+  });
+  $("#smcSub").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-e]");
+    if (!b || b.dataset.e === smcEngine) return;
+    smcEngine = b.dataset.e;
+    try { localStorage.setItem("smcEngine", smcEngine); } catch {}
+    const u = new URL(location.href);
+    if (smcEngine === "lib") u.searchParams.set("engine", "lib"); else u.searchParams.delete("engine");
+    history.replaceState(null, "", u);
+    renderSmcSub();
+    state.tags.clear();
+    load();
   });
   $("#swingSub").addEventListener("click", (e) => {
     const b = e.target.closest("[data-m]");
@@ -2412,6 +2439,7 @@ async function init() {
   try { t = localStorage.getItem("theme"); } catch {}
   document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const p = new URLSearchParams(location.search);
+  if (p.get("engine")) smcEngine = p.get("engine") === "lib" ? "lib" : "sowmax";  // ?mode=smc&engine=lib
   setMode(["swing", "reversal", "magic", "smc", "chart", "options", "idxopt"].includes(p.get("mode")) ? p.get("mode") : "intraday");
   if (state.mode === "idxopt" && p.get("index")) io.key = p.get("index").toUpperCase();
   if (state.mode === "idxopt" && p.get("at") && p.get("date")) io.tm = { date: p.get("date"), time: p.get("at") };

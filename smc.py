@@ -21,7 +21,11 @@ import numpy as np
 import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
+import sys
+
 from scanner import _r, _signal, atr
+
+_self = sys.modules[__name__]  # the engine used when none is given
 
 SWING = 3          # bars on each side that make a swing point
 FVG_MIN_ATR = 0.1  # ignore gaps smaller than this many ATRs
@@ -146,12 +150,13 @@ HTF = {"1m": ("1 min", "1D", "Daily"), "5m": ("5 min", "1D", "Daily"), "15m": ("
        "1d": ("Daily", "W-FRI", "Weekly"), "1wk": ("Weekly", "ME", "Monthly")}
 
 
-def scan_smc_one(sym, df, tf="15m"):
-    """SMC scan (15-minute candles in the SMC tab; any timeframe for the Chart tab), same result shape as the other scans."""
+def scan_smc_one(sym, df, tf="15m", engine=None):
+    """SMC scan (15-minute candles in the SMC tab; any timeframe for the Chart tab), same result shape as the other scans.
+    engine: None = this module's rules; smc_lib = the open-source smart-money-concepts library."""
     if df is None or len(df) < 120:
         return None
     tf_label, htf_rule, htf_name = HTF.get(tf, HTF["15m"])
-    s = analyse(df)
+    s = (engine or _self).analyse(df)
     c = df["Close"].values
     last = len(df) - 1
     ltp = c[-1]
@@ -182,7 +187,7 @@ def scan_smc_one(sym, df, tf="15m"):
     ev = s["events"][-1] if s["events"] else None
     fresh = ev and last - ev["i"] <= RECENT
     sweep = s["sweeps"][-1] if s["sweeps"] else None
-    htf = daily_bias(df, htf_rule)
+    htf = (engine or _self).daily_bias(df, htf_rule)
     pdp = s["pd"]
 
     checks = []
@@ -285,11 +290,11 @@ def _key_levels(s, ltp, keep=8):
              "dist": _r(dist(z))} for z in out[:keep]]
 
 
-def chart_overlay(df, ts, keep=4):
+def chart_overlay(df, ts, keep=4, engine=None):
     """What to draw on a chart: structure breaks, live order blocks and open FVGs, liquidity, swings."""
     if len(df) < 30:
         return None
-    s = analyse(df)
+    s = (engine or _self).analyse(df)
     last = len(df) - 1
 
     def zone(z, kind):
