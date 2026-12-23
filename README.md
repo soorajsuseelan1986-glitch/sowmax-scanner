@@ -4,7 +4,8 @@ A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for 
 **SMC (Smart Money Concepts)** setups, plus **Index Intraday**, which scans NIFTY / BANK NIFTY / SENSEX option
 strikes and says which one is a **Strong buy**, a **Magic Indicator** that suggests one index option trade, and an
 **Options Strategy** tab that builds a NIFTY spread / condor with risk-reward from the market view and lets you
-**paper trade** it. Tabs: **Intraday · Swing · SMC · Index Intraday · Magic Indicator · Options Strategy**
+**paper trade** it. The SMC tab can run on our own engine or on the open-source
+[smart-money-concepts](https://github.com/joshyattridge/smart-money-concepts) library from GitHub. Tabs: **Intraday · Swing · SMC · Index Intraday · Magic Indicator · Options Strategy**
 (the chart viewer is still at `/?mode=chart`). The Intraday tab also shows a live 5-min **market chart** of the index.
 The Intraday, Index Intraday and Options Strategy tabs each have a **Time machine**: replay the scan or the plan at
 any time of day and see whether it hit its target or stop.
@@ -730,7 +731,8 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 - Live intraday scan data `/api/scan/intraday?universe=nifty50` includes `as_of` (time of the newest candle, e.g.
   `"10:42"`), `as_of_day` and `tm_days` (days the time machine can replay). Each intraday result has `since` (e.g. `"09:45"`),
   `since_bars` (5-min candles the signal has held) and `since_from` (the signal before it, or `null` if since the open)
-- SMC tab: `/?mode=smc`
+- SMC tab: `/?mode=smc` (with the GitHub library as the engine: `/?mode=smc&engine=lib`; data: `/api/scan/smclib?universe=nifty50`)
+- SMC chart layer from the library: `/api/chart/ITC?tf=15m&engine=lib`
 - Swing reversal setups: `/?mode=reversal` (data: `/api/scan/reversal?universe=nifty50`)
 - Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
@@ -776,9 +778,11 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 - Stock lists: the NSE files in `data/`. NSE changes index members every March and September: download the
   fresh files (links at the top of `universe.py`) and replace them. REIT units are skipped automatically.
 - Rules and thresholds: `scanner.py` (`scan_intraday_one`, `scan_swing_one`), `smc.py` (`SWING`, `FVG_MIN_ATR`,
-  `RECENT`, `scan_smc_one`)
+  `RECENT`, `scan_smc_one`), `smc_lib.py` for the library engine (`LENGTH` = swing size, default 5;
+  `LIQ_RANGE` = how close highs / lows must be to count as equal, default 0.01 = 1% of the chart's range)
 - Quotes: the list in `static/quotes.js` (see [Quotes](#quotes))
-- Scan cache: intraday 60 s, swing 15 min, SMC 2 min (`CACHE_TTL` in `scanner.py`); lists over 150 stocks
+- Scan cache: intraday 60 s, swing 15 min, SMC 2 min for either engine (`CACHE_TTL` in `scanner.py`; the two SMC
+  engines share one download of the candles); lists over 150 stocks
   (Nifty 500) are refreshed 5× less often (5 / 75 / 10 min) so they don't hog the server. **Scan now** skips the cache.
   After that, a page refresh shows the last result instantly and updates it in the background; the footer
   says "refreshing…" until the new result appears (up to 20 min old for intraday, 30 min for SMC and 6 h for swing;
@@ -874,6 +878,9 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Order screen: Place BUY order is greyed out | Read the red list on the screen: e.g. not connected, agent not running, trading off, after 15:15, or over the order limit. |
 | Connected this morning but now "not connected" | The site restarted (deploy, or Render's free plan waking up). Click **Connect Alice Blue** again. |
 | Other Alice Blue problems | See the table under [Trading with Alice Blue](#trading-with-alice-blue-buy-button). |
+| SMC: the two engines disagree on a stock | Expected: they agreed on 18 of 50 in testing. The library waits for four alternating 5-candle swings, so it turns later (median last break ~23 candles old vs ~6). See [Second engine](#second-engine-smart-money-concepts-github). |
+| SMC library: "Equal Highs" / "Equal Lows" on almost every stock | The library counts swings within 1% of the chart's whole range as equal, which is loose on 60 days of candles. Lower `LIQ_RANGE` in `smc_lib.py` (e.g. 0.003) to show only tight ones. |
+| SMC library: the scan fails after a deploy | `smartmoneyconcepts` didn't install. Check the Render build log for `pip install -r requirements.txt`; the Sowmax engine keeps working meanwhile. |
 | Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo (only works when the update changed the CSS; `app.js` and the pages need a login). For other updates, check that the newest commit shows **Deployed** in Render's Events tab or on GitHub (repo page → Deployments). |
 | Scans got slower, or many stocks show as failed (Yahoo) | Yahoo may be limiting how many requests come in at once. Set `YF_WORKERS=8` on Render (Environment) and redeploy. |
 | Intraday shows no A+ setups | Normal much of the day: A+ needs 10:00 – 13:00, Nifty scoring ±4 or more the same way, 1.5× volume and price within 2 ATR of VWAP. Open a stock's drawer to see which A+ checks it misses. |
