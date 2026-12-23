@@ -13,7 +13,9 @@ work with either engine. Differences from the Sowmax engine, all from the librar
 - FVG: a three-candle gap whose middle candle moves in the gap's direction. The library marks it "mitigated" the
   first time price touches it; here a gap stays open until a candle closes beyond its far side, so "price inside a
   gap" can still be checked.
-- Liquidity: two or more swing highs (lows) within 1% of the chart's range. Swept when price trades through.
+- Liquidity: two or more swing highs (lows) within LIQ_RANGE of the chart's range. Swept when price trades through.
+  The library's own default (1%) marked equal highs / lows on ~45 of 50 stocks; here it's 0.3%, and a pool only
+  counts as equal highs / lows if its last swing is in the last LIQ_RECENT candles.
 
 The library marks the first and last candle of the frame as swing points (to close its swing list). Those two are
 dropped before BOS / order blocks / liquidity are worked out: the last candle isn't a confirmed swing.
@@ -29,7 +31,8 @@ from smartmoneyconcepts import smc as _lib  # noqa: E402
 from scanner import atr  # noqa: E402
 
 LENGTH = 5          # candles on each side of a swing (the library's swing_length)
-LIQ_RANGE = 0.01    # equal highs / lows: within 1% of the frame's high-low range
+LIQ_RANGE = 0.003   # equal highs / lows: within 0.3% of the frame's high-low range (~0.06% of price on 60 days of 15-min)
+LIQ_RECENT = 52     # ...and only pools whose last swing is in the last 52 candles (~2 sessions on 15-min)
 
 
 def _ohlc(df):
@@ -119,8 +122,9 @@ def analyse(df, n=LENGTH):
                 sweeps.append({"i": k, "dir": 1, "level": p["level"]})   # sell-side taken, closed back above
     sweeps.sort(key=lambda s: s["i"])
 
-    live_hi = [p for p in pools if p["dir"] == 1 and p["swept"] is None and p["level"] > c[-1]]
-    live_lo = [p for p in pools if p["dir"] == -1 and p["swept"] is None and p["level"] < c[-1]]
+    fresh = [p for p in pools if p["swept"] is None and last - p["end"] <= LIQ_RECENT]
+    live_hi = [p for p in fresh if p["dir"] == 1 and p["level"] > c[-1]]
+    live_lo = [p for p in fresh if p["dir"] == -1 and p["level"] < c[-1]]
     eqh = min(live_hi, key=lambda p: p["level"], default=None)
     eql = max(live_lo, key=lambda p: p["level"], default=None)
 

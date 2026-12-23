@@ -505,7 +505,9 @@ the open-source library [joshyattridge/smart-money-concepts](https://github.com/
 `/?mode=smc&engine=lib` opens it directly (data: `/api/scan/smclib?universe=nifty50`; chart: `/api/chart/ITC?tf=15m&engine=lib`).
 The library finds the swings (5 candles each side, highs and lows alternate), BOS / CHoCH (from the last four
 swings, confirmed by a close), order blocks (lowest / highest candle before the break, used up by a wick through),
-FVGs and liquidity (swing highs / lows within 1% of the chart's range). The same 7 checks, score, plan and chart layer
+FVGs and liquidity (swing highs / lows within 0.3% of the chart's range, about 0.06% of price; the library's
+default of 1% tagged ~45 of 50 stocks, so only pools whose last swing is in the last 52 candles, about two sessions,
+count as equal highs / lows: ~11 and ~7 of 50). The same 7 checks, score, plan and chart layer
 sit on top. Changes in `smc_lib.py`: the library's filler swings on the first and last candle are dropped (the last
 candle isn't a confirmed swing); an FVG stays open until a close beyond its far side (the library closes it on the
 first touch); each order block's break candle is worked out for the retest check. Both engines read the same candles.
@@ -519,8 +521,8 @@ on a bounce it can still read bearish; the two agree on 18 of 50 signals. Backte
 | Sowmax | 814 | 43% | −0.13R | 46 trades, 52% win, −0.05R |
 | smart-money-concepts | 745 | 41% | −0.13R | 50 trades, 50% win, −0.02R |
 
-Neither makes money as a same-day trade; only the Strong signals are near break-even. The library's equal highs /
-lows show on most stocks (its 1%-of-range rule is loose). Settings: `LENGTH`, `LIQ_RANGE` in `smc_lib.py`.
+Neither makes money as a same-day trade; only the Strong signals are near break-even. Settings: `LENGTH`,
+`LIQ_RANGE`, `LIQ_RECENT` in `smc_lib.py`.
 
 ## Index Intraday (NIFTY option scanner)
 The tab after SMC. It scans the **nearest-expiry option strikes** of NIFTY 50 (or BANK NIFTY / SENSEX): ATM ± 4
@@ -779,7 +781,8 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
   fresh files (links at the top of `universe.py`) and replace them. REIT units are skipped automatically.
 - Rules and thresholds: `scanner.py` (`scan_intraday_one`, `scan_swing_one`), `smc.py` (`SWING`, `FVG_MIN_ATR`,
   `RECENT`, `scan_smc_one`), `smc_lib.py` for the library engine (`LENGTH` = swing size, default 5;
-  `LIQ_RANGE` = how close highs / lows must be to count as equal, default 0.01 = 1% of the chart's range)
+  `LIQ_RANGE` = how close highs / lows must be to count as equal, default 0.003 = 0.3% of the chart's range;
+  `LIQ_RECENT` = how recent the pool's last swing must be, default 52 candles)
 - Quotes: the list in `static/quotes.js` (see [Quotes](#quotes))
 - Scan cache: intraday 60 s, swing 15 min, SMC 2 min for either engine (`CACHE_TTL` in `scanner.py`; the two SMC
   engines share one download of the candles); lists over 150 stocks
@@ -879,7 +882,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Connected this morning but now "not connected" | The site restarted (deploy, or Render's free plan waking up). Click **Connect Alice Blue** again. |
 | Other Alice Blue problems | See the table under [Trading with Alice Blue](#trading-with-alice-blue-buy-button). |
 | SMC: the two engines disagree on a stock | Expected: they agreed on 18 of 50 in testing. The library waits for four alternating 5-candle swings, so it turns later (median last break ~23 candles old vs ~6). See [Second engine](#second-engine-smart-money-concepts-github). |
-| SMC library: "Equal Highs" / "Equal Lows" on almost every stock | The library counts swings within 1% of the chart's whole range as equal, which is loose on 60 days of candles. Lower `LIQ_RANGE` in `smc_lib.py` (e.g. 0.003) to show only tight ones. |
+| SMC library: too many or too few "Equal Highs" / "Equal Lows" | Tune `LIQ_RANGE` (how close, default 0.003) and `LIQ_RECENT` (how recent, default 52 candles) in `smc_lib.py`. The library's own 1% default tagged ~45 of 50 stocks. |
 | SMC library: the scan fails after a deploy | `smartmoneyconcepts` didn't install. Check the Render build log for `pip install -r requirements.txt`; the Sowmax engine keeps working meanwhile. |
 | Render says the deploy succeeded, but the site hasn't changed | Render sometimes doesn't switch to the new build. In the Render dashboard click **Manual Deploy → Deploy latest commit** (or push an empty commit: `git commit --allow-empty -m Redeploy && git push`). To check which version is live, compare the size of `/style.css` with the file in the repo (only works when the update changed the CSS; `app.js` and the pages need a login). For other updates, check that the newest commit shows **Deployed** in Render's Events tab or on GitHub (repo page → Deployments). |
 | Scans got slower, or many stocks show as failed (Yahoo) | Yahoo may be limiting how many requests come in at once. Set `YF_WORKERS=8` on Render (Environment) and redeploy. |
