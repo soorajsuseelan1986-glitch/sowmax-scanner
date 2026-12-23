@@ -2,7 +2,7 @@
 
 A web app that scans Nifty 50, Nifty Next 50, Nifty 100 or Nifty 500 stocks for **intraday**, **swing** and
 **SMC (Smart Money Concepts)** setups, plus **Index Intraday**, which scans NIFTY / BANK NIFTY / SENSEX option
-strikes and says which one is a **Strong buy**, a **Magic Indicator** that suggests one index option trade, and an
+strikes and says which one is a **Strong buy**, an **About to explode** list of strong stocks pressing a breakout, a **Magic Indicator** that suggests one index option trade, and an
 **Options Strategy** tab that builds a NIFTY spread / condor with risk-reward from the market view and lets you
 **paper trade** it. The SMC tab can run on our own engine or on the open-source
 [smart-money-concepts](https://github.com/joshyattridge/smart-money-concepts) library from GitHub. Tabs: **Intraday · Swing · SMC · Index Intraday · Magic Indicator · Options Strategy**
@@ -478,6 +478,35 @@ too far, too fast and are **starting to turn up**, with a **fundamental score** 
   Reversals are about breakeven on their own: use the list as a **watchlist** and add your own judgement
   (market direction, news, the chart). Picking bottoms is harder than following trends.
 
+### Swing → About to explode (daily candles)
+The third Swing sub-tab (**💥 About to explode**) looks for stocks **before** a multi-day burst, buy side only:
+- **⏳ Ready** (watch it): in an uptrend (close > 50 EMA > 200 EMA, 50 EMA rising), **10%+ stronger than Nifty**
+  over 3 months, and within **3% of its 20-day high**. *Buy above* = the 20-day high + 0.1 ATR.
+- **💥 Breaking out** (the signal): it **closed above** the 20-day high on **1.5× its 50-day average volume**.
+  **Buy** while Nifty is above its 50-day EMA; **Strong Buy** on 2.5× volume. With Nifty below its 50-day EMA it
+  stays Neutral (shown, but those breakouts were weak).
+- Plan: buy at the close (Ready: at the trigger), stop below the 10-day low kept within 0.8–2 ATR, target 2R,
+  give it up to 20 sessions. Columns: stage, 3-month return vs Nifty, distance to the 20-day high, today's
+  volume vs average (scaled for the time of day while the market is open), buy price, stop → target.
+- Tags: **Coiled** (Bollinger width in the lowest 30% of 6 months in the last 5 days), **Leader** (beats Nifty by
+  10%+), **Explosive volume**, **Near 52W high**. A stat tile and the note under the sub-tabs show the market check.
+- Link: `/?mode=explode` (data: `/api/scan/explode?universe=nifty500`). Rules: [`explode.py`](explode.py).
+
+**Why these rules (backtest, Nifty 500, Jan 2023 – Dec 2026, stocks trading ≥ ₹5 crore a day, 0.2% costs):**
+"Explosion" = +10% within 10 sessions; the base rate on any day is 18.9%.
+
+| Tested | Result |
+|---|---|
+| Squeeze alone (tight Bollinger bands / TTM squeeze / narrow 10-day range / volume dry-up), buying before the move | **Fewer** explosions than average: 8–16% vs 18.9%. Quiet stocks tend to stay quiet. |
+| Breakouts that came after a squeeze vs other breakouts | No better: +0.14R vs +0.21R a trade |
+| Close above the 20-day high on 1.5× volume, uptrend + stronger than Nifty | 3,297 trades, +0.19R, 27% ran +10% in 10 days, but fading: 2023 +0.44R, 2024 +0.13R, 2025 +0.03R, 2026 −0.03R |
+| …and Nifty above its 50-day EMA (**the rule used**) | 2,513 trades, 49% win, **+0.23R**, positive every year (+0.42 / +0.14 / +0.09 / +0.07R) |
+| …with 2.5× volume (**Strong Buy**) | 1,187 trades, 51% win, **+0.29R**, 31% ran +10% in 10 days |
+| Same breakouts with Nifty below its 50-day EMA | +0.06R: skip |
+
+So the squeeze is shown, not scored, and a "Ready" stock is a watchlist name, not a buy: the edge is in the
+breakout day's volume. About half the trades still lose; the winners are bigger (2R).
+
 ## SMC scan (15-minute candles, Smart Money Concepts)
 The **SMC** tab reads market structure the way SMC traders mark charts, with fixed rules in [`smc.py`](smc.py)
 (so results are repeatable, and can differ a little from hand-drawn charts):
@@ -736,6 +765,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 - SMC tab: `/?mode=smc` (with the GitHub library as the engine: `/?mode=smc&engine=lib`; data: `/api/scan/smclib?universe=nifty50`)
 - SMC chart layer from the library: `/api/chart/ITC?tf=15m&engine=lib`
 - Swing reversal setups: `/?mode=reversal` (data: `/api/scan/reversal?universe=nifty50`)
+- About to explode: `/?mode=explode` (data: `/api/scan/explode?universe=nifty500`)
 - Chart (opens in its own tab): `/?mode=chart&symbol=NIFTY&tf=15m&full=1` (add `&smc=1` for SMC on)
 - SMC engine output for a chart: `/api/smc/NIFTY?tf=15m`
 - Symbols the chart viewer knows: `/api/symbols`
@@ -758,6 +788,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 | `outlook.py` | Market outlook (likely up / sideways / down) for the Intraday tab and the time machine |
 | `replay.py` | Intraday time machine: the scan at a chosen time, and each plan's outcome afterwards |
 | `backtest.py` | Intraday backtest over the last month: trades in R after costs, tables by stop width, signal, time, side, tag |
+| `explode.py` | Swing → About to explode: leaders near a 20-day high (Ready) and volume breakouts, with the Nifty market check |
 | `reversal.py` | Swing reversal scan (buy setups only): stretched stocks showing signs of turning up, with a buy-above trigger |
 | `fundamentals.py` | Fundamental score 0–100 (profit, ROE, debt, growth, cash flow, P/E) from Yahoo; `python fundamentals.py` rebuilds `data/fundamentals.json` |
 | `smc_lib.py` | SMC tab's second engine: the smart-money-concepts library's output in `smc.py`'s shape |

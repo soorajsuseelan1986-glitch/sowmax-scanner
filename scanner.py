@@ -636,6 +636,11 @@ def scan_smc_one(sym, df):
     return smc.scan_smc_one(sym, df)
 
 
+def scan_explode_one(sym, df, market=None):
+    import explode  # imported here: explode uses helpers from this module
+    return explode.scan_explode_one(sym, df, market)
+
+
 def scan_smclib_one(sym, df):
     """SMC tab with the open-source smart-money-concepts library as the engine (smc_lib.py)."""
     import smc
@@ -654,22 +659,22 @@ def scan_reversal_one(sym, df):
 
 _cache = {}
 _lock = threading.Lock()
-CACHE_TTL = {"intraday": 60, "swing": 900, "smc": 120, "smclib": 120, "reversal": 900}
-MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600, "smc": 30 * 60, "smclib": 30 * 60, "reversal": 6 * 3600}  # older than this -> make the user wait for fresh data
+CACHE_TTL = {"intraday": 60, "swing": 900, "smc": 120, "smclib": 120, "reversal": 900, "explode": 900}
+MAX_STALE = {"intraday": 20 * 60, "swing": 6 * 3600, "smc": 30 * 60, "smclib": 30 * 60, "reversal": 6 * 3600, "explode": 6 * 3600}  # older than this -> make the user wait for fresh data
 BIG_UNIVERSE, BIG_TTL_FACTOR = 150, 5  # e.g. Nifty 500: refresh 5x less often so it doesn't hog the server
 _refreshing = set()
 _raw_cache = {}  # (mode, universe) -> (time, {ticker: candles}) from the last scan
 CONFIG = {"intraday": ("5d", "5m", scan_intraday_one), "swing": ("2y", "1d", scan_swing_one),
           "smc": ("60d", "15m", scan_smc_one), "smclib": ("60d", "15m", scan_smclib_one),
-          "reversal": ("2y", "1d", scan_reversal_one)}
+          "reversal": ("2y", "1d", scan_reversal_one), "explode": ("2y", "1d", scan_explode_one)}
 # same candles: reuse the other scan's download (Swing / Reversal: daily; the two SMC engines: 15-min)
-SHARE_DATA = {"reversal": "swing", "swing": "reversal", "smc": "smclib", "smclib": "smc"}
+SHARE_DATA = {"reversal": "swing", "swing": "reversal", "smc": "smclib", "smclib": "smc", "explode": "swing"}
 
 
 # Scan progress for the "scanning…" pop-up: key -> {state, since, done, total, expected, phase}
 _progress = {}
 _last_elapsed = {}  # key -> seconds the last scan took, for the time-remaining estimate
-SEC_PER_STOCK = {"intraday": 0.04, "swing": 0.04, "smc": 0.05, "smclib": 0.08, "reversal": 0.04, "backtest": 1.0}  # first-scan guess; real times replace it
+SEC_PER_STOCK = {"intraday": 0.04, "swing": 0.04, "smc": 0.05, "smclib": 0.08, "reversal": 0.04, "explode": 0.04, "backtest": 1.0}  # first-scan guess; real times replace it
 
 
 def _expected(mode, universe):
@@ -728,7 +733,7 @@ def tracked_download(key, tickers, period, interval, max_age=None):
 def prefetch(mode, universe):
     """Download a scan's candles into the shared cache without taking the scan lock."""
     period, interval, _ = CONFIG[mode]
-    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]] + ([NIFTY] if mode == "intraday" else [])
+    tickers = [s + ".NS" for s in UNIVERSES[universe]["symbols"]] + ([NIFTY] if mode in ("intraday", "explode") else [])
     _download(tickers, period, interval)
 
 
@@ -786,13 +791,15 @@ def _compute_scan(mode, universe, key, fresh=False):
     period, interval, fn = CONFIG[mode]
     symbols = UNIVERSES[universe]["symbols"]
     tickers = [s + ".NS" for s in symbols]
-    if mode == "intraday":
-        tickers.append(NIFTY)  # for the A+ check: does the market agree?
+    if mode in ("intraday", "explode"):
+        tickers.append(NIFTY)  # intraday: the A+ check (does the market agree?); explode: market trend + relative strength
     t0 = time.time()
     with _lock:
         other = _raw_cache.get((SHARE_DATA.get(mode), universe))
     if other and time.time() - other[0] < CACHE_TTL[mode]:
         data = other[1]  # Swing and Reversal read the same daily candles: no second download
+        if mode == "explode" and NIFTY not in data:  # the shared swing candles don't include Nifty
+            data = {**data, NIFTY: _download([NIFTY], period, interval).get(NIFTY)}
     else:
         data = tracked_download(key, tickers, period, interval, max_age=5 if fresh else None)  # Scan now: new candles
     with _lock:
@@ -807,6 +814,9 @@ def _compute_scan(mode, universe, key, fresh=False):
             extra["nifty"] = nifty_score(data.get(NIFTY))
         except Exception as e:  # no A+ flags then, but the scan still works
             print("nifty score failed:", e)
+    if mode == "explode":
+        import explode
+        extra["market"] = explode.market(data.get(NIFTY))
     for s, t in zip(symbols, tickers):
         df = data.get(t)
         if df is not None and len(df) and df.index[-1].date() < latest:
@@ -846,9 +856,10 @@ def _compute_scan(mode, universe, key, fresh=False):
         "market": {"status": status, "label": label},
         "indices": get_indices(),
         "results": results, "failed": failed, "outdated": outdated,
+        "market_filter": {k: v for k, v in extra["market"].items() if k != "close"} if mode == "explode" else None,
         "nifty_score": extra.get("nifty"), "aplus_rules": APLUS if mode == "intraday" else None,
         # swing signals use today's unfinished daily candle while the market is open
-        "provisional": mode in ("swing", "reversal") and status == "open",
+        "provisional": mode in ("swing", "reversal", "explode") and status == "open",
     }
     if mode == "intraday":
         payload.update(_tm_info(data))

@@ -1207,3 +1207,8 @@ td.tagcell { min-width: 190px; max-width: 290px; }
   .ab-card { margin: 12px auto; }
 }
 .ab-btns .btn { margin: 0; }
+
+/* About to explode stages */
+.stage.st-breaking { color: var(--up); background: color-mix(in srgb, var(--up) 14%, transparent); border-color: color-mix(in srgb, var(--up) 40%, transparent); }
+.stage.st-ready { color: #c77d0a; background: rgba(245, 165, 36, .13); border-color: rgba(245, 165, 36, .45); }
+.up.strong { font-weight: 800; }

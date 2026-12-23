@@ -16,7 +16,7 @@ const state = {
   timer: null, chart: null, deepDone: false,
 };
 
-const BULL_TAGS = /Breakout|Bull|↑|Golden|Surge|Open = Low|Gap Up|52W High|Pullback|Bounce|Uptrend|Discount/;
+const BULL_TAGS = /Breakout|Breaking out|Explosive volume|Leader|Bull|↑|Golden|Surge|Open = Low|Gap Up|52W High|Pullback|Bounce|Uptrend|Discount/;
 const BEAR_TAGS = /Breakdown|Bear|↓|Death|Open = High|Gap Down|52W Low|Downtrend|Overbought|Premium/;
 
 const fmt = (v, d = 2) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -104,6 +104,23 @@ COLS.reversal = [
   { k: "sl", t: "Stop → Target", n: 1, r: planCell, cls: "plancell" },
 ];
 
+// Swing → About to explode: leaders pressing a 20-day high (Ready), and the day they break it on volume
+const EX_RANK = { "Breaking out": 2, Ready: 1 };
+const exStage = (x) => (x.stage ? `<span class="stage st-${x.stage === "Ready" ? "ready" : "breaking"}">${x.stage === "Ready" ? "⏳ Ready" : "💥 Breaking out"}</span>` : `<span class="muted">—</span>`);
+COLS.explode = [
+  { k: "symbol", t: "Stock", r: symCell },
+  { k: "ltp", t: "Close", n: 1, r: (x) => fmt(x.ltp) },
+  { k: "chg", t: "1D", n: 1, r: (x) => chgPill(x.chg) },
+  { k: "stage", t: "Stage", v: (x) => (EX_RANK[x.stage] || 0) * 10 + x.score, r: exStage },
+  { k: "score", t: "Signal", v: (x) => (EX_RANK[x.stage] || 0) * 10 + x.score + (x.signal === "Strong Buy" ? 5 : x.signal === "Buy" ? 3 : 0), r: signalCell },  // mostly Neutral here: sort by stage
+  { k: "tags", t: "Setups", r: tagsCell, cls: "tagcell", nosort: 1 },
+  { k: "rs", t: "vs Nifty 3M", n: 1, r: (x) => (x.rs == null ? "—" : `<span class="${x.rs > 10 ? "up" : x.rs < 0 ? "down" : "muted"}" title="3-month return minus Nifty's">${x.rs > 0 ? "+" : ""}${fmt(x.rs, 1)}%</span>`) },
+  { k: "to_level", t: "To 20D high", n: 1, v: (x) => -x.to_level, r: (x) => (x.to_level <= 0 ? `<span class="up" title="Above the 20-day high ${fmt(x.level)}">broken</span>` : `<span class="${x.to_level <= 3 ? "" : "muted"}" title="20-day high ${fmt(x.level)}">${fmt(x.to_level, 1)}%</span>`) },
+  { k: "rvol", t: "Volume", n: 1, r: (x) => (x.rvol == null ? "—" : `<span class="${x.rvol >= 2.5 ? "up strong" : x.rvol >= 1.5 ? "up" : "muted"}" title="Today's volume vs the 50-day average">${x.rvol.toFixed(2)}×</span>`) },
+  { k: "entry", t: "Buy", n: 1, r: (x) => (x.entry == null ? `<span class="muted">—</span>` : x.stage === "Ready" ? `<span title="Buy only if it closes above this on 1.5× volume">above <b>${fmt(x.entry)}</b></span>` : `<b>${fmt(x.entry)}</b>`) },
+  { k: "sl", t: "Stop → Target", n: 1, r: planCell, cls: "plancell" },
+];
+
 const biasCls = (b) => (b === "Bullish" ? "up" : b === "Bearish" ? "down" : "muted");
 COLS.smc = [
   { k: "symbol", t: "Stock", r: symCell },
@@ -149,7 +166,7 @@ function renderSmcSub() {
   $$("#smcSub [data-e]").forEach((x) => x.classList.toggle("on", x.dataset.e === smcEngine));
   $("#smcSubNote").innerHTML = SMC_NOTE[smcEngine];
 }
-const MODE_TXT = { intraday: "Intraday", swing: "Swing", smc: "SMC", reversal: "Swing reversal", backtest: "Backtest" };
+const MODE_TXT = { intraday: "Intraday", swing: "Swing", smc: "SMC", reversal: "Swing reversal", explode: "About to explode", backtest: "Backtest" };
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)}s`);
 
 function nextRefreshText() {
@@ -297,6 +314,18 @@ function renderClosedNote() {
   box.hidden = false;
 }
 
+function renderSwingNote() {
+  const el = $("#swingNote");
+  if (!el) return;
+  if (state.mode !== "explode") {
+    el.textContent = "Trend setups follow the trend. Reversal setups find stocks that fell too far, too fast and are starting to turn up. About to explode finds leaders pressing against a breakout.";
+    return;
+  }
+  const mf = state.data && state.data.mode === "explode" ? state.data.market_filter : null;
+  el.innerHTML = `<b>Ready</b> = an uptrending stock, 10%+ stronger than Nifty over 3 months, within 3% of its 20-day high: watch it. <b>Breaking out</b> = it closed above that high on 1.5× volume: the signal (Strong Buy on 2.5×).`
+    + (mf && mf.ok != null ? ` <span class="${mf.ok ? "up" : "down"}">Market: Nifty ${fmt(mf.nifty)} is ${mf.ok ? "above" : "below"} its 50-day average (${mf.gap > 0 ? "+" : ""}${fmt(mf.gap, 1)}%)${mf.ok ? "" : ": breakouts are weak now, so no Buy signals"}.</span>` : "");
+}
+
 function renderAll() {
   const d = state.data;
   state.renderErr = null;
@@ -310,6 +339,7 @@ function renderAll() {
   safe("time machine", () => renderTm(d));
   safe("outlook", () => renderOutlook(d));
   safe("closed note", renderClosedNote);
+  safe("swing note", renderSwingNote);
   const t = new Date(d.updated);
   $("#foot").textContent = (d.replay ? `Time machine: ${DAY_FMT(d.replay.date)} at ${d.replay.time} · ` : "") +
     `${d.universe_name} · ${d.results.length} stocks scanned in ${d.elapsed}s · updated ${t.toLocaleTimeString("en-IN")}` +
@@ -358,7 +388,14 @@ function renderStats(rs) {
   const count = (f) => rs.filter(f).length;
   const bull = count((x) => x.signal.includes("Buy")), bear = count((x) => x.signal.includes("Sell"));
   const adv = count((x) => x.chg > 0), dec = count((x) => x.chg < 0);
-  const items = [
+  const mf = state.mode === "explode" && state.data ? state.data.market_filter : null;
+  const items = state.mode === "explode" ? [
+    ["Scanned", rs.length, "", ICONS.grid, ""],
+    ["Breaking out", count((x) => x.stage === "Breaking out"), "up", ICONS.up, "u"],
+    ["Ready", count((x) => x.stage === "Ready"), "", ICONS.star, "u"],
+    ["Strong Buy", count((x) => x.signal === "Strong Buy"), "up", ICONS.star, "u"],
+    ["Market", mf && mf.ok != null ? (mf.ok ? "OK" : "Weak") : "—", mf && mf.ok ? "up" : "down", mf && mf.ok ? ICONS.up : ICONS.down, mf && mf.ok ? "u" : "d"],
+  ] : [
     ["Scanned", rs.length, "", ICONS.grid, ""],
     ["Bullish", bull, "up", ICONS.up, "u"],
     ["Bearish", bear, "down", ICONS.down, "d"],
@@ -379,18 +416,19 @@ function rank(a, b) {
   const m = (x) => (state.mode === "intraday" ? Math.abs(x.chg) + (x.rvol || 0)
     : state.mode === "smc" ? -(x.event_ago == null ? 999 : x.event_ago)  // fresher structure break first
     : state.mode === "reversal" ? (x.fund ? x.fund.score / 25 : 0) + (STAGE_RANK[x.stage] || 0) + (x.stretch || 0) / 10
+    : state.mode === "explode" ? (EX_RANK[x.stage] || 0) * 10 + x.score + (x.rvol || 0) + (x.rs || 0) / 20
     : Math.abs(x.chg_1w || 0) + (x.adx || 0) / 10);
   return Math.abs(b.score) - Math.abs(a.score) || b.tags.length - a.tags.length || m(b) - m(a);
 }
 function renderPicks(rs) {
-  const bulls = rs.filter((x) => x.signal.includes("Buy")).sort(rank).slice(0, 4);
+  const bulls = (state.mode === "explode" ? rs.filter((x) => x.stage) : rs.filter((x) => x.signal.includes("Buy"))).sort(rank).slice(0, 4);
   const bears = rs.filter((x) => x.signal.includes("Sell")).sort(rank).slice(0, 4);
   $("#picksWrap").hidden = !bulls.length && !bears.length;
   const card = (x, side) => {
     const p = Math.round((Math.abs(x.score) / x.max_score) * 100);
     return `<button class="pick ${side}" data-s="${x.symbol}">
       <div class="pick-top">
-        <div class="pick-id">${avatar(x.symbol)}<div><b>${x.symbol}</b><small class="${side === "bull" ? "up" : "down"}">${x.signal}${x.since ? ` · since ${x.since}` : ""}</small></div></div>
+        <div class="pick-id">${avatar(x.symbol)}<div><b>${x.symbol}</b><small class="${side === "bull" ? "up" : "down"}">${state.mode === "explode" && x.stage ? (x.stage === "Ready" ? `Ready · buy above ${fmt(x.entry)}` : `Breaking out · ${x.signal}`) : x.signal}${x.since ? ` · since ${x.since}` : ""}</small></div></div>
         <div class="ring" style="--p:${p};--col:var(--${side === "bull" ? "up" : "down"})"><span>${x.score > 0 ? "+" : ""}${x.score}</span></div>
       </div>
       <div class="pick-px"><span class="num">₹${fmt(x.ltp)}</span>${x.outcome ? `<small class="muted">at ${state.data.replay.time}</small>` : chgPill(x.chg)}</div>
@@ -854,7 +892,7 @@ function openDrawer(sym) {
   if (!x) return;
   $("#dAv").outerHTML = `<span class="avatar lg" id="dAv" style="--h:${hue(sym)}">${initials(sym)}</span>`;
   $("#dSym").textContent = sym;
-  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: `Intraday scan (5 min)${x.since ? ` · ${x.signal} since ${x.since}` : ""}`, swing: "Swing scan (daily)", smc: `SMC scan (15 min · ${smcLib() ? "smart-money-concepts library" : "Sowmax engine"})`, reversal: `Swing reversal (daily)${x.stage ? " · " + x.stage : ""}` }[state.mode]}</span>`;
+  $("#dSub").innerHTML = `<span class="pill ${sigCls[x.signal]}">${x.signal}</span><span class="muted">Score ${x.score > 0 ? "+" : ""}${x.score} / ${x.max_score} · ${{ intraday: `Intraday scan (5 min)${x.since ? ` · ${x.signal} since ${x.since}` : ""}`, swing: "Swing scan (daily)", smc: `SMC scan (15 min · ${smcLib() ? "smart-money-concepts library" : "Sowmax engine"})`, reversal: `Swing reversal (daily)${x.stage ? " · " + x.stage : ""}`, explode: `About to explode (daily)${x.stage ? " · " + x.stage : ""}` }[state.mode]}</span>`;
   $("#dPrice").innerHTML = `<span class="num">₹${fmt(x.ltp)}</span>${chgPill(x.chg)}`;
   $("#dChecks").innerHTML = x.checks.map((c) => {
     const k = c.v > 0 ? "u" : c.v < 0 ? "d" : "z";
@@ -886,8 +924,8 @@ function openDrawer(sym) {
          <div><small>Capital used</small><b>${rupees(z.need)}</b></div>
          <p>Sized to risk ${size.risk}% of ${rupees(size.cap)}${size.lev > 1 ? ` with ${size.lev}× leverage` : ""}${z.capped ? ": <b>limited by capital</b>, so you risk less than that" : ""}. Change it with the ₹ button above the table. Costs not included.</p></div>` : ""; })()}
        ${x.outcome && x.outcome.status ? `<p class="note oc-note">Time machine (${state.data.replay.time}): ${outcomeCell(x)} · best ${pct(x.outcome.best)}, worst ${pct(x.outcome.worst)} along the way</p>` : ""}
-       <p class="note">${{ intraday: "Stop is set from the Supertrend line and ATR.", swing: "Stop is set from the 10-day swing low/high, kept within 1–3× ATR.", smc: "Stop is just beyond the nearest order block (or the last swing), kept within 0.5–3× ATR.", reversal: `Enter only if price trades <b>above ${fmt(x.entry)}</b> (today's high) in the next 3 sessions; otherwise skip it. Stop is below the lowest low of the last 5 days, kept within 1–3× ATR. A first target is the 20-day average (${fmt(x.mean)}).` }[state.mode]}</p>`
-    : `<p class="note">${state.mode === "reversal" ? "Not stretched enough, or no sign of a turn yet, so there is no reversal trade." : "No clear direction, so there is no trade plan."}</p>`;
+       <p class="note">${{ intraday: "Stop is set from the Supertrend line and ATR.", swing: "Stop is set from the 10-day swing low/high, kept within 1–3× ATR.", smc: "Stop is just beyond the nearest order block (or the last swing), kept within 0.5–3× ATR.", reversal: `Enter only if price trades <b>above ${fmt(x.entry)}</b> (today's high) in the next 3 sessions; otherwise skip it. Stop is below the lowest low of the last 5 days, kept within 1–3× ATR. A first target is the 20-day average (${fmt(x.mean)}).`, explode: x.stage === "Ready" ? `<b>Not yet.</b> Buy only if it <b>closes above ${fmt(x.level)}</b> (its 20-day high) on 1.5× its average volume, ideally 2.5×, with Nifty above its 50-day average. Stop below the 10-day low, kept within 0.8–2× ATR; target 2R; give it up to 20 sessions.` : `It closed above its 20-day high ${fmt(x.level)} on ${fmt(x.rvol, 1)}× volume. Stop below the 10-day low, kept within 0.8–2× ATR; target 2R; give it up to 20 sessions.${x.signal === "Neutral" ? " <b>Nifty is below its 50-day average:</b> these breakouts averaged only +0.06R in the backtest, so be choosy." : ""}` }[state.mode]}</p>`
+    : `<p class="note">${state.mode === "reversal" ? "Not stretched enough, or no sign of a turn yet, so there is no reversal trade." : state.mode === "explode" ? "Not a leader near a breakout: it needs an uptrend, a 3-month return 10% better than Nifty's, and a close within 3% of its 20-day high." : "No clear direction, so there is no trade plan."}</p>`;
   if (state.mode === "reversal") $("#dPlan").insertAdjacentHTML("beforeend", fundBlock(x));
   $("#dTags").innerHTML = x.tags.length ? x.tags.map((t) => `<span class="tag ${tagCls(t)}">${t}</span>`).join("") : `<span class="muted">None</span>`;
 
@@ -928,7 +966,7 @@ const TF_LABEL = { "1m": "1 min", "5m": "5 min", "15m": "15 min", "30m": "30 min
 const TF_BARS = { "1m": 240, "5m": 150, "15m": 130, "30m": 120, "1h": 150, "1d": 130, "1wk": 120 };
 const chartCache = new Map();
 const prefs = (() => {
-  const def = { tf: { intraday: "5m", swing: "1d", smc: "15m", reversal: "1d" }, ind: { ma: true, vwap: true, st: true, bb: false, sig: true, lvl: true, plan: true, smc: true, smcx: false }, osc: "rsi" };
+  const def = { tf: { intraday: "5m", swing: "1d", smc: "15m", reversal: "1d", explode: "1d" }, ind: { ma: true, vwap: true, st: true, bb: false, sig: true, lvl: true, plan: true, smc: true, smcx: false }, osc: "rsi" };
   try { const p = JSON.parse(localStorage.getItem("chartPrefs")); if (p) return { ...def, ...p, ind: { ...def.ind, ...p.ind }, tf: { ...def.tf, ...p.tf } }; } catch {}
   return def;
 })();
@@ -1836,7 +1874,7 @@ function ioBuySpec(d, r) {
 // ---------- misc ----------
 function setAuto() {
   clearInterval(state.timer);
-  const sec = { swing: 900, reversal: 900, smc: 120, options: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
+  const sec = { swing: 900, reversal: 900, explode: 900, smc: 120, options: 120, chart: ["1d", "1wk"].includes(ct.tf) ? 300 : 60 }[state.mode] || 60;
   $("#autoLbl").textContent = `Auto ${sec < 120 ? sec + "s" : sec / 60 + "m"}`;
   state.autoSec = sec; state.autoStart = Date.now();  // for "next auto-refresh at …" in the pop-up
   if ($("#auto").checked) state.timer = setInterval(() => (state.mode === "chart" ? loadChartTab(true) : loadBusy ? null : load()), sec * 1000);  // skip if a scan is still running
@@ -2270,8 +2308,9 @@ function applyTheme(t) {
 
 function setMode(mode) {
   state.mode = mode;
-  $$(".mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === (mode === "reversal" ? "swing" : mode)));
-  $("#swingSub").hidden = !["swing", "reversal"].includes(mode);
+  $$(".mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === (["reversal", "explode"].includes(mode) ? "swing" : mode)));
+  $("#swingSub").hidden = !["swing", "reversal", "explode"].includes(mode);
+  renderSwingNote();
   $("#smcSub").hidden = mode !== "smc";
   if (mode === "smc") renderSmcSub();
   // Chart tab has its own controls: hide Scan now / Auto there; Magic's button just refreshes
@@ -2440,7 +2479,7 @@ async function init() {
   document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const p = new URLSearchParams(location.search);
   if (p.get("engine")) smcEngine = p.get("engine") === "lib" ? "lib" : "sowmax";  // ?mode=smc&engine=lib
-  setMode(["swing", "reversal", "magic", "smc", "chart", "options", "idxopt"].includes(p.get("mode")) ? p.get("mode") : "intraday");
+  setMode(["swing", "reversal", "explode", "magic", "smc", "chart", "options", "idxopt"].includes(p.get("mode")) ? p.get("mode") : "intraday");
   if (state.mode === "idxopt" && p.get("index")) io.key = p.get("index").toUpperCase();
   if (state.mode === "idxopt" && p.get("at") && p.get("date")) io.tm = { date: p.get("date"), time: p.get("at") };
   if (state.mode === "chart") ctInit(p);
