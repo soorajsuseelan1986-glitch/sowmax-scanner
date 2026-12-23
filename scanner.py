@@ -806,7 +806,8 @@ def _compute_scan(mode, universe, key, fresh=False):
         _raw_cache[key] = (time.time(), data)  # the intraday "time machine" reuses these candles
     # A symbol whose last candle is older than everyone else's has stopped updating (renamed,
     # suspended, bad feed). Leave it out rather than show old prices as if they were current.
-    latest = max((df.index[-1].date() for df in data.values() if df is not None and len(df)), default=None)
+    # stocks only: an index (Nifty, added for intraday / explode) can be a day ahead of the stocks' daily candles
+    latest = max((df.index[-1].date() for t, df in data.items() if t != NIFTY and df is not None and len(df)), default=None)
     results, failed, outdated = [], [], []
     extra = {}
     if mode == "intraday":
