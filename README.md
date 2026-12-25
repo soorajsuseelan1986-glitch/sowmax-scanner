@@ -70,6 +70,9 @@ The site runs on Render's free plan and is set up by [`render.yaml`](render.yaml
 | `BACKTEST_COST_PCT` | optional | Round-trip costs taken off each backtest / time-machine trade, % (default `0.08`) |
 | `ANTHROPIC_API_KEY` | optional | Turns on the AI write-up in the Options Strategy tab (key from console.anthropic.com; billed per use) |
 | `STRATEGY_AI_MODEL` | optional | Claude model for that write-up (default `claude-opus-5-5`) |
+| `AI_REVIEW_MODEL` | optional | Claude model for **Ask Claude** in the Intraday stock panel (default `claude-opus-5-6`) |
+| `AI_REVIEW_EFFORT` | optional | How hard Claude thinks for Ask Claude: `low`, `medium` (default) or `high` |
+| `AI_REVIEW_PER_MIN` / `AI_REVIEW_PER_DAY` | optional | Most Ask Claude checks a minute / a day (default 6 / 100), to cap spend |
 | `YF_WORKERS` | optional | How many stocks are fetched from Yahoo at the same time (default `24`). Lower it (e.g. `8`) if Yahoo starts refusing requests |
 | `GROWW_WORKERS` | optional | How many Groww calls run at the same time (default `12`; still about 8 a second). Lower it (e.g. `8`) if stocks show as failed on Groww |
 | `WARM_UP` | optional | `0` turns off the cache warm-up after a restart (default `1`) |
@@ -338,6 +341,26 @@ default ₹1,00,000 · 1% · 1×). Every tab then shows a **Qty** column:
 **Qty = capital × risk % ÷ (entry − stop)**, capped by what capital × leverage can buy (marked `*` when capped,
 so you risk less than your setting). The stock's drawer shows the quantity, **₹ lost if stopped out**, **₹ made at
 target** and capital used. Costs aren't included there.
+
+### Ask Claude: take this trade? (Intraday stock panel)
+Click a stock with a Buy or Sell signal, then **✦ Ask Claude: should I take this buy/sell?** in its panel. Claude
+answers in 10–30 seconds:
+- **✓ TAKE**, **⏳ WAIT** (a good stock, but something must change first) or **✕ SKIP**, with low / medium / high confidence.
+- 2–4 reasons for and against, what to do (how to enter, what to wait for, or what would change its mind), and what to watch.
+
+What Claude sees: the signal and its 6 checks, the A+ checklist, the trade plan, today's day summary and the last
+2 hours of 5-minute candles for the stock **and** for Nifty, Nifty's score, the market outlook and the time now. It is
+told what the backtest found (A+ setups made money, plain signals lost; 10:00–13:00 is best; chasing far from VWAP
+hurts), so it is strict and WAIT or SKIP are common. It has no news. It's an opinion, not advice: you decide.
+
+- Runs **only when you click**: nothing is sent to Claude on its own.
+- Needs `ANTHROPIC_API_KEY` on Render (steps under Options Strategy → AI write-up). Without it the button is greyed out.
+- About **5 US cents a check** with `claude-opus-5-6` at medium effort. The same signal's answer is reused for
+  5 minutes, and checks are capped at 6 a minute and 100 a day (settings above).
+- `claude-opus-5-6` needs the Anthropic organization's data retention left at the standard 30 days. If your
+  organization uses zero data retention, set `AI_REVIEW_MODEL=claude-opus-5-5`.
+- If Claude declines, a server-side fallback model answers. Not in the time machine.
+- Data: `/api/ai/review` (POST `{symbol, universe}`).
 
 ### Market outlook (Intraday tab)
 A card above the intraday results says whether the market is **likely to go UP, SIDEWAYS or DOWN**, with a
@@ -787,6 +810,7 @@ Black-Scholes estimates with India VIX as IV, so check live prices in your broke
 | `scanner.py` | Indicators, scan runner and caches, chart data, `smc_report()` for the chart viewer, `_download()` (all candle fetching) |
 | `outlook.py` | Market outlook (likely up / sideways / down) for the Intraday tab and the time machine |
 | `replay.py` | Intraday time machine: the scan at a chosen time, and each plan's outcome afterwards |
+| `ai_review.py` | Ask Claude: sends one Intraday signal's facts to Claude and returns TAKE / WAIT / SKIP with reasons |
 | `backtest.py` | Intraday backtest over the last month: trades in R after costs, tables by stop width, signal, time, side, tag |
 | `explode.py` | Swing → About to explode: leaders near a 20-day high (Ready) and volume breakouts, with the Nifty market check |
 | `reversal.py` | Swing reversal scan (buy setups only): stretched stocks showing signs of turning up, with a buy-above trigger |
@@ -893,6 +917,7 @@ one. The sign-in page shows one random quote. Edit the list in [`static/quotes.j
 | Reversal: fundamentals look out of date | Yahoo can lag quarterly results by a few weeks. The server refreshes entries older than a week in the background; if Yahoo blocks Render, rebuild the snapshot on your Mac (`python fundamentals.py`) and push. The drawer shows the "as of" date. |
 | Intraday: Since shows "—" | Rare: the per-candle check disagreed with the scan's score, so no time is shown rather than a wrong one. It clears on the next refresh. |
 | Intraday: a Since time is the current minute | That signal appeared on the candle still forming; the time moves to the candle's end once it finishes. |
+| Intraday: Ask Claude button greyed out | Add `ANTHROPIC_API_KEY` in Render → Environment, then Save, rebuild and deploy. |
 | Options Strategy: "AI write-up is off" | Add `ANTHROPIC_API_KEY` in Render → Environment, then Save, rebuild and deploy. |
 | Options Strategy: "The ANTHROPIC_API_KEY was rejected" | The key is wrong or was revoked. Create a new one at console.anthropic.com and replace it on Render. |
 | Options Strategy: premiums differ from my broker | Without Groww they are estimates (Black-Scholes with India VIX). Connect Groww for live premiums. |

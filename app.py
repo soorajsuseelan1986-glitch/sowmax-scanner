@@ -271,6 +271,20 @@ def _broker_call(fn):
         return jsonify({"error": f"Something went wrong: {type(e).__name__}. Check Alice Blue before retrying."}), 500
 
 
+@app.post("/api/ai/review")
+def ai_review_route():
+    """Intraday drawer: ask Claude whether to take this stock's trade (on click only)."""
+    if not _same_site():
+        abort(403)
+    import ai_review
+    body = request.get_json(silent=True) or {}
+    universe = body.get("universe", "nifty50")
+    if universe not in UNIVERSES:
+        abort(400, "unknown universe")
+    out = ai_review.review(str(body.get("symbol", ""))[:30], universe)
+    return jsonify(out), (200 if "verdict" in out else 400)
+
+
 @app.get("/api/broker/status")
 def broker_status():
     import broker

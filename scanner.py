@@ -861,6 +861,7 @@ def _compute_scan(mode, universe, key, fresh=False):
         "nifty_score": extra.get("nifty"), "aplus_rules": APLUS if mode == "intraday" else None,
         # swing signals use today's unfinished daily candle while the market is open
         "provisional": mode in ("swing", "reversal", "explode") and status == "open",
+        "ai_review": mode == "intraday" and bool(os.environ.get("ANTHROPIC_API_KEY")),  # Ask Claude button in the drawer
     }
     if mode == "intraday":
         payload.update(_tm_info(data))

@@ -910,6 +910,7 @@ function openDrawer(sym) {
   const risk = x.sl != null ? Math.abs(x.entry - x.sl) : 0;
   const canBuy = abReady() && state.mode === "intraday" && !state.replay && side === "Long" && x.sl != null && x.sl < x.entry;
   $("#dBuy").innerHTML = canBuy ? `<button class="btn primary ab-buy" id="dBuyBtn">Buy on Alice Blue</button>` : "";
+  renderAiAsk(sym, x);
   if (canBuy) $("#dBuyBtn").onclick = () => openTicket({ kind: "stock", symbol: sym, entry: x.entry, stop: x.sl, target: x.target, qty: (sizeOf(x) || {}).q || 1, label: sym });
   $("#dPlan").innerHTML = side
     ? `<div class="box"><div class="k">${x.trigger ? "Buy above" : side + " entry"}</div><div class="v">${fmt(x.entry)}</div></div>
@@ -1862,6 +1863,50 @@ async function openTicket(spec) {
       abStatus();
     } catch (err) { $("#tkErr").textContent = err.message; go.textContent = "Place BUY order"; }
   };
+}
+
+// ---------- Ask Claude: take this intraday trade or not? (drawer, on click only) ----------
+const aiAns = new Map();  // symbol|signal|since -> answer, for this page
+function renderAiAsk(sym, x) {
+  const box = $("#dAi");
+  if (!box) return;
+  if (state.mode !== "intraday" || state.replay || !x.score || x.sl == null) { box.innerHTML = ""; return; }
+  const k = `${sym}|${x.signal}|${x.since}`;
+  const on = state.data && state.data.ai_review;
+  const done = aiAns.get(k);
+  if (done) return renderAiAnswer(box, done, sym, x);
+  box.dataset.sym = sym;
+  box.innerHTML = `<div class="ai-ask"><button class="btn ai-btn" id="aiGo" ${on ? "" : "disabled"}><span class="ai-ic">✦</span> Ask Claude: should I take this ${x.score > 0 ? "buy" : "sell"}?</button>
+    <small class="muted">${on ? "Claude checks the setup, Nifty, the time of day and the last 2 hours of candles against what has worked in the backtest. About 5 US cents a check." : "Off: add <b>ANTHROPIC_API_KEY</b> on Render to turn on Claude's analysis."}</small></div>`;
+  if (!on) return;
+  $("#aiGo").onclick = async () => {
+    box.innerHTML = `<div class="ai-card busy"><div class="spinner"></div><div><b>Claude is analysing ${esc(sym)}…</b><small>Usually 10–30 seconds.</small></div></div>`;
+    let out;
+    try {
+      const r = await fetch("/api/ai/review", { method: "POST", headers: { "Content-Type": "application/json", "X-Sowmax": "1" }, body: JSON.stringify({ symbol: sym, universe: state.universe }) });
+      out = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+    } catch (e) { out = { error: "Couldn't reach the server." }; }
+    if (out.verdict) aiAns.set(k, out);
+    if ($("#dSym").textContent !== sym) return;  // the drawer moved on to another stock
+    renderAiAnswer(box, out, sym, x);
+  };
+}
+function renderAiAnswer(box, a, sym, x) {
+  if (a.error) {
+    box.innerHTML = `<div class="ai-card err"><b>Claude couldn't answer</b><small>${esc(a.error)}</small><button class="btn" id="aiAgain">Try again</button></div>`;
+    $("#aiAgain").onclick = () => { aiAns.delete(`${sym}|${x.signal}|${x.since}`); renderAiAsk(sym, x); };
+    return;
+  }
+  const V = { TAKE: ["take", "✓ TAKE"], WAIT: ["wait", "⏳ WAIT"], SKIP: ["skip", "✕ SKIP"] }[a.verdict];
+  const li = (xs) => (xs || []).map((t) => `<li>${esc(t)}</li>`).join("");
+  box.innerHTML = `<div class="ai-card v-${V[0]}">
+    <div class="ai-top"><span class="ai-verdict">${V[1]}</span><span class="ai-conf">${esc(a.confidence)} confidence</span><span class="muted ai-meta">Claude · ${esc(a.at || "")}${a.cached ? " · saved answer" : ""}</span></div>
+    <p class="ai-head">${esc(a.headline)}</p>
+    <div class="ai-cols"><div><h5 class="up">For</h5><ul>${li(a.reasons_for)}</ul></div><div><h5 class="down">Against</h5><ul>${li(a.reasons_against)}</ul></div></div>
+    <p class="ai-plan"><b>${a.verdict === "TAKE" ? "How" : a.verdict === "WAIT" ? "Wait for" : "Would change if"}:</b> ${esc(a.plan)}</p>
+    <p class="ai-watch"><b>Watch:</b> ${esc(a.watch)}</p>
+    <small class="muted">An AI opinion from the scanner's data only (no news). Not investment advice: you decide, and always use the stop.</small>
+  </div>`;
 }
 
 function ioBuySpec(d, r) {
