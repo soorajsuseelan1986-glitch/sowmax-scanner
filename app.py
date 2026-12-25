@@ -252,8 +252,10 @@ def agent_result():
 
 def _same_site():
     """Order calls must come from this site's own page (blocks cross-site form posts)."""
+    # Compare the host only: behind Render's proxy the app sees http:// while the browser's Origin is https://.
+    from urllib.parse import urlsplit
     origin = request.headers.get("Origin")
-    return request.headers.get("X-Sowmax") == "1" and (not origin or origin.rstrip("/") == request.host_url.rstrip("/"))
+    return request.headers.get("X-Sowmax") == "1" and (not origin or urlsplit(origin).netloc.lower() == request.host.lower())
 
 
 def _broker_call(fn):
